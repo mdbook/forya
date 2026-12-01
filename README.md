@@ -31,7 +31,7 @@ forya is a self-hosted, TikTok-style feed for videos and photo galleries you alr
 
 ## Quick start
 
-You need [Docker with the Compose v2 plugin](https://docs.docker.com/compose/install/) and a folder with `.mp4`, `.mov`, `.webm` or `.m4v` files. There is no public image yet, so Compose builds one from source. Allow a few minutes for the first start.
+You need [Docker with the Compose v2 plugin](https://docs.docker.com/compose/install/) and a folder with `.mp4`, `.mov`, `.webm` or `.m4v` files. There's no public image yet, so Compose builds one from source. Allow a few minutes for the first start.
 
 1. Get the files:
 
@@ -92,7 +92,7 @@ Tuning knobs like preload window, auto-advance and share links are in the [confi
 
 ## Contributing
 
-Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and tests. Please do not attach private media or credentials to issues.
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and tests. Please don't attach private media or credentials to issues.
 
 ## License
 

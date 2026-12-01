@@ -17,7 +17,7 @@ forya is one SvelteKit app (Svelte 5, TypeScript, Node adapter) that serves both
 
 Videos can live directly in `VIDEO_DIR` or its `videos/` subdirectory. Supported
 extensions are `.mp4`, `.mov`, `.webm`, and `.m4v`. Files are served as-is, so
-browser codec support matters. Arbitrary nested video directories are not scanned.
+browser codec support matters. Arbitrary nested video directories aren't scanned.
 Dotfiles and `*.partial` files are ignored by default.
 
 Photo posts use an alphanumeric post ID, such as `abc123.jpg` for a single image
@@ -29,7 +29,8 @@ have a looping soundtrack named `<id>.m4a` or `<id>.mp3` beside its frames.
 The page shuffles on each load. It fetches a small first page, then more items
 as you scroll. Only nearby videos hold active decoders; recent clips stay warm
 for back-scrolling. Galleries use a separate shared audio element so at most one
-element is audible. Off-aspect media letterboxes rather than being heavily cropped.
+element is audible. Media with a very different aspect ratio is letterboxed instead
+of heavily cropped.
 
 The media endpoint supports HTTP byte ranges (`206`, `Content-Range`, and
 `Accept-Ranges`) so browsers can play and seek without fetching the whole file.
@@ -56,7 +57,6 @@ an ordered `media` array and optionally an `audio` object. A cold feed may repor
 
 ## Background
 
-forya replaced a separate file server and React feed to address iOS Safari
-autoplay, dynamic toolbar sizing, seeking, and excessive simultaneous decoding.
-It now serves the UI and media from a single non-root container, without a
-database. See [CHANGELOG.md](../CHANGELOG.md) for version history.
+forya replaced a separate file server and React feed that had trouble with iOS
+Safari autoplay, dynamic toolbar sizing, seeking, and too many videos decoding at
+once. See [CHANGELOG.md](../CHANGELOG.md) for version history.

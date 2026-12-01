@@ -13,7 +13,7 @@ forya reads its settings from environment variables when it starts. With Compose
 
 ## Server settings
 
-These are read by the app itself. Except for `POSTERS`, Compose does not pass them through from `.env`, so add them to the `environment` mapping of the service in `compose.yaml`.
+The app reads these directly. Except for `POSTERS`, Compose doesn't pass them through from `.env`, so add them to the `environment` mapping of the service in `compose.yaml`.
 
 | Variable            | Default   | Purpose                                                     |
 | ------------------- | --------- | ----------------------------------------------------------- |
@@ -29,8 +29,8 @@ These are read by the app itself. Except for `POSTERS`, Compose does not pass th
 | `PORT`              | `3000`    | Container listen port; keep aligned with port mapping.      |
 | `HOST`              | `0.0.0.0` | Container listen address, not the host's published address. |
 
-For several independent feeds, use separate containers, video mounts, data
-volumes, feed names, and host ports.
+To run several independent feeds, give each one its own container, video mount,
+data volume, feed name and host port.
 
 `DATA_DIR` turns on saved state (favorites, server-side hidden items, share links). Compose sets it to `/data`. Outside Compose it is unset, so those features are off.
 
@@ -38,7 +38,7 @@ volumes, feed names, and host ports.
 
 For thumbnails and width/height/duration metadata, set `POSTERS=true` in `.env`
 and rerun the start command. ffmpeg and ffprobe are included in the image.
-Generation is lazy, one job at a time with low priority: the first view may have
-no poster, while later views do. To disable generation again, set `POSTERS=false`.
-Favorites still work. Outside Compose, generation requires both `DATA_DIR` and
+Posters are made lazily, one job at a time at low priority, so the first view of a
+clip may not have one yet. Set `POSTERS=false` to turn generation off again;
+favorites keep working. Outside Compose, generation requires both `DATA_DIR` and
 `POSTERS=true`; neither is enabled by the Dockerfile alone.
