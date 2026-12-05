@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/). `package.json` `version` is
 canonical and `VERSION` mirrors it; bump both in the same commit.
 
+## 0.18.2 - Gallery auto scroll
+
+Gallery image cycling now respects the **Autoplay next** setting. With auto scroll
+off, images advance only through manual navigation. Auto scroll on keeps the
+existing image and next-post dwell timings.
+
 ## 0.18.1 — Patched Node and Brotli
 
 Both Docker build stages now use supported Node 24.22.1 to address CVE-2026-111497

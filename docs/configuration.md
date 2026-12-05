@@ -34,6 +34,19 @@ data volume, feed name and host port.
 
 `DATA_DIR` turns on saved state (favorites, server-side hidden items, share links). Compose sets it to `/data`. Outside Compose it is unset, so those features are off.
 
+## Auto scroll and galleries
+
+The **Autoplay next** control toggles auto scroll. With it off, gallery images
+change only through manual navigation (swipes, trackpad gestures or arrow buttons).
+With it on, galleries show each non-last image for 3.5 seconds and the last image
+for 8 seconds total (not 3.5 + 8) before moving to the next post. Pausing a gallery
+holds both timers.
+Turning auto scroll off cancels the current dwell; turning it back on starts a
+fresh dwell on the current image.
+
+`AUTO_ADVANCE` sets the initial mode; a saved per-feed browser preference takes
+precedence.
+
 ## Posters
 
 For thumbnails and width/height/duration metadata, set `POSTERS=true` in `.env`

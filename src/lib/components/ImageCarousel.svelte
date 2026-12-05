@@ -36,7 +36,7 @@
 		/** Cover/contain ratio threshold, derived by Feed from the operator's MAX_COVER_CROP dial.
 		 *  Passed in rather than imported so every fit decision in the app uses ONE value. */
 		maxCoverRatio: number;
-		/** Feed's auto-advance mode — when on, an idle gallery advances the FEED after a dwell. */
+		/** Feed's auto-advance mode gates both image cycling and next-post dwell. */
 		autoAdvance?: boolean;
 		/** Feed mute pref (round-3). Only drives the soundtrack CHIP's audible/emphasis state — the
 		 *  actual audio is the single blessed <audio> channel Feed owns; this component stays inert
@@ -79,7 +79,7 @@
 	// this effect is only the wiring. Reading `index` here makes the effect RESTART on every frame
 	// change — manual swipe or auto-step alike — so an actively-swiping user is never yanked away
 	// and each auto-step naturally re-arms the next. Active-only; the teardown clears any in-flight
-	// timer on deactivate or on any input change.
+	// timer on deactivate or on any input change, including switching auto-advance OFF.
 	$effect(() => {
 		const step = nextGalleryStep({
 			active,

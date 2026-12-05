@@ -37,7 +37,7 @@ export function hasGifFrame(frames: readonly { type: string }[] | undefined): bo
 export interface GalleryStepInput {
 	/** This card is the active (in-viewport) one. Only the active gallery ever auto-cycles. */
 	active: boolean;
-	/** Feed's auto-advance ("Autoplay next") mode — gates FEED advance only, never frame advance. */
+	/** Feed's auto-advance ("Autoplay next") mode gates both frame and feed advance. */
 	autoAdvance: boolean;
 	/** This post is HELD by the user ⇒ neither frames nor the feed advance.
 	 *
@@ -64,26 +64,21 @@ const NONE: GalleryStep = { kind: 'none' };
 /**
  * Decide the next auto-cycle step for a gallery card.
  *
- * Order matters: inactive / empty / held all short-circuit before any advance is considered,
- * so a held or off-screen gallery arms nothing (the component's effect teardown then clears
- * any in-flight timer).
+ * Inactive / manual / empty / held galleries arm nothing. The component's effect teardown
+ * clears any in-flight timer when these inputs change, including when auto-advance turns off.
  */
 export function nextGalleryStep(input: GalleryStepInput): GalleryStep {
 	const { active, autoAdvance, held, index, frameCount } = input;
 
-	if (!active || frameCount <= 0 || held) return NONE;
+	if (!active || !autoAdvance || frameCount <= 0 || held) return NONE;
 
 	// `>=` not `===`: a stale/out-of-range index (a frame list that shrank under a re-scan)
 	// counts as "at the end" rather than falling through to an endless frame-advance.
 	const atLastFrame = index >= frameCount - 1;
 
-	// Not at the end ⇒ step to the next IMAGE. Never touches the feed, so this happens in both
-	// manual and autoscroll mode — the operator asked for galleries to cycle on a timer, and the
-	// separate "in feed-autoscroll mode…" clause only constrains when the FEED may move.
+	// Autoscroll must show every image before leaving the post. Manual navigation bypasses this
+	// policy, so swipes and arrows remain available even when no dwell timer is armed.
 	if (!atLastFrame) return { kind: 'frame', delayMs: IMAGE_DWELL_MS };
 
-	// At the end: the feed moves on ONLY in autoscroll mode. In manual mode we stop here rather
-	// than looping back to the cover — a reader who scrolled to a photo post shouldn't be cycled
-	// at forever, and looping would also re-arm the timer indefinitely on a parked card.
-	return autoAdvance ? { kind: 'feed', delayMs: FEED_DWELL_MS } : NONE;
+	return { kind: 'feed', delayMs: FEED_DWELL_MS };
 }

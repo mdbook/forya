@@ -50,11 +50,32 @@ describe('nextGalleryStep', () => {
 		}
 	});
 
-	it('cycles frames in MANUAL mode too (frame advance is not autoscroll-gated)', () => {
-		expect(nextGalleryStep({ ...base, autoAdvance: false })).toEqual({
-			kind: 'frame',
-			delayMs: IMAGE_DWELL_MS
-		});
+	it('arms nothing on ANY frame in manual mode', () => {
+		for (let frameCount = 1; frameCount <= 8; frameCount++) {
+			for (let index = 0; index < frameCount; index++) {
+				expect(nextGalleryStep({ ...base, autoAdvance: false, index, frameCount })).toEqual({
+					kind: 'none'
+				});
+			}
+		}
+	});
+
+	it('stays manual on first activation and after leaving and returning to a gallery', () => {
+		// The same activation inputs cover initial load and arrival after a video ends.
+		const manual = { ...base, autoAdvance: false };
+		for (const active of [false, true, false, true]) {
+			expect(nextGalleryStep({ ...manual, active })).toEqual({ kind: 'none' });
+		}
+	});
+
+	it('disarms either dwell when switched off and resumes at the current frame when on', () => {
+		for (const index of [0, 1, 2]) {
+			const input = { ...base, index };
+			const enabledStep = nextGalleryStep(input);
+			expect(enabledStep.kind).toBe(index === 2 ? 'feed' : 'frame');
+			expect(nextGalleryStep({ ...input, autoAdvance: false })).toEqual({ kind: 'none' });
+			expect(nextGalleryStep(input)).toEqual(enabledStep);
+		}
 	});
 
 	it('STOPS on the last frame in manual mode (no loop, never touches the feed)', () => {
