@@ -6,6 +6,27 @@ import { browser } from '$app/environment';
 const muteKey = (feedName: string) => `forya:${feedName}:mute`;
 const infoKey = (feedName: string) => `forya:${feedName}:info`;
 const autoAdvanceKey = (feedName: string) => `forya:${feedName}:autoadvance`;
+const controlsCollapsedKey = (feedName: string) => `forya:${feedName}:controlsCollapsed`;
+
+/** Keep the viewer chrome choice for this tab's session, not across future visits. */
+export function loadControlsCollapsed(feedName: string): boolean {
+	if (!browser) return false;
+	try {
+		return sessionStorage.getItem(controlsCollapsedKey(feedName)) === '1';
+	} catch {
+		// Storage may be blocked. Start with the controls visible.
+		return false;
+	}
+}
+
+export function saveControlsCollapsed(feedName: string, collapsed: boolean): void {
+	if (!browser) return;
+	try {
+		sessionStorage.setItem(controlsCollapsedKey(feedName), collapsed ? '1' : '0');
+	} catch {
+		// Storage may be blocked. The in-memory toggle still works.
+	}
+}
 
 // NOTE (0.6.1): there is no loadMute — Feed starts every session muted-autoplaying
 // (onMount sets muted=true; the active card autoplays muted and the first tap flips

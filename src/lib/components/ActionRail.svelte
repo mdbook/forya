@@ -28,8 +28,12 @@
 	import Download from '@lucide/svelte/icons/download';
 	import Info from '@lucide/svelte/icons/info';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 
 	let {
+		collapsed,
+		oncollapse,
 		muted,
 		volume,
 		showVolume,
@@ -48,6 +52,8 @@
 		oninfo,
 		onhide
 	}: {
+		collapsed: boolean;
+		oncollapse: () => void;
 		muted: boolean;
 		/** Playback level, 0..1. Independent of `muted` — this scales the audio, the mute
 		 *  button gates it (and is the iOS bless entry point). */
@@ -124,101 +130,117 @@
 </script>
 
 <div class="rail">
-	<!-- Mute button + its HOVER-REVEAL volume slider (0.17). The group is the hover target, not
-	     the button alone: the slider sits directly above the button, so hovering only the button
-	     would hide the slider the instant the cursor moved onto it. Click behaviour is unchanged
-	     — mute still toggles (and still mints the iOS bless); the slider only scales the level. -->
-	<div class="volume-group">
-		{#if showVolume}
-			<!-- The NATIVE range input, so keyboard (arrows/home/end) and screen-reader semantics
-			     come free — nothing here re-implements a slider. Revealed on hover OR focus-within,
-			     so it is reachable by keyboard and not only by mouse; `pointer-events` follow the
-			     reveal so the hidden slider can never swallow a click meant for the button. -->
-			<input
-				class="volume"
-				type="range"
-				min="0"
-				max="1"
-				step="0.01"
-				value={volume}
-				oninput={(e) => onvolume(e.currentTarget.valueAsNumber)}
-				onkeydown={volumeKey}
-				aria-label="Volume"
-				aria-valuetext={`${Math.round(volume * 100)}%`}
-			/>
+	{#if !collapsed}
+		<!-- Mute button + its HOVER-REVEAL volume slider (0.17). The group is the hover target, not
+		     the button alone: the slider sits directly above the button, so hovering only the button
+		     would hide the slider the instant the cursor moved onto it. Click behaviour is unchanged
+		     — mute still toggles (and still mints the iOS bless); the slider only scales the level. -->
+		<div class="volume-group">
+			{#if showVolume}
+				<!-- The NATIVE range input, so keyboard (arrows/home/end) and screen-reader semantics
+				     come free — nothing here re-implements a slider. Revealed on hover OR focus-within,
+				     so it is reachable by keyboard and not only by mouse; `pointer-events` follow the
+				     reveal so the hidden slider can never swallow a click meant for the button. -->
+				<input
+					class="volume"
+					type="range"
+					min="0"
+					max="1"
+					step="0.01"
+					value={volume}
+					oninput={(e) => onvolume(e.currentTarget.valueAsNumber)}
+					onkeydown={volumeKey}
+					aria-label="Volume"
+					aria-valuetext={`${Math.round(volume * 100)}%`}
+				/>
+			{/if}
+
+			<button
+				class="rail-btn"
+				onclick={onmute}
+				aria-label={muted ? 'Unmute' : 'Mute'}
+				aria-pressed={!muted}
+			>
+				{#if muted}
+					<VolumeX size={24} aria-hidden="true" />
+				{:else}
+					<Volume2 size={24} aria-hidden="true" />
+				{/if}
+			</button>
+		</div>
+
+		{#if showStarred}
+			<!-- Favorite (heart): filled red when starred. The double-tap gesture is the primary
+			     path; this button is the instant, unambiguous, a11y-friendly equivalent. -->
+			<button
+				class="rail-btn heart-btn"
+				class:starred
+				onclick={heartClick}
+				onpointerdown={heartDown}
+				onpointerup={heartCancel}
+				onpointercancel={heartCancel}
+				onpointerleave={heartCancel}
+				aria-label={starred ? 'Remove from favorites' : 'Add to favorites'}
+				aria-pressed={starred}
+			>
+				<Heart size={24} fill={starred ? 'currentColor' : 'none'} aria-hidden="true" />
+			</button>
 		{/if}
+
+		<!-- Autoplay-next toggle: a single SKIP icon, always (no glyph-swap). State is conveyed by
+		     the white `.on` styling when enabled + the toast on toggle — the text label and the
+		     loop-glyph swap were redundant (operator, #482). -->
+		<button
+			class="rail-btn"
+			class:on={autoAdvance}
+			onclick={onautoadvance}
+			aria-label={autoAdvance ? 'Autoplay next is on' : 'Autoplay next is off'}
+			aria-pressed={autoAdvance}
+		>
+			<SkipForward size={24} aria-hidden="true" />
+		</button>
+
+		<button class="rail-btn" onclick={onshare} aria-label="Share or save this video">
+			<Share size={24} aria-hidden="true" />
+		</button>
+
+		<!-- Save the active media to the device: on iOS a File share surfaces the native "Save
+		     Image"/"Save Video" (Save-to-Photos) option; elsewhere it downloads the file directly
+		     (#122). Separate from Share (link) per the operator's confirmed intent. -->
+		<button class="rail-btn" onclick={onsave} aria-label="Save to your device">
+			<Download size={24} aria-hidden="true" />
+		</button>
 
 		<button
 			class="rail-btn"
-			onclick={onmute}
-			aria-label={muted ? 'Unmute' : 'Mute'}
-			aria-pressed={!muted}
+			class:on={infoOpen}
+			onclick={oninfo}
+			aria-label="Toggle video info"
+			aria-pressed={infoOpen}
 		>
-			{#if muted}
-				<VolumeX size={24} aria-hidden="true" />
-			{:else}
-				<Volume2 size={24} aria-hidden="true" />
-			{/if}
+			<Info size={24} aria-hidden="true" />
 		</button>
-	</div>
 
-	{#if showStarred}
-		<!-- Favorite (heart): filled red when starred. The double-tap gesture is the primary
-		     path; this button is the instant, unambiguous, a11y-friendly equivalent. -->
-		<button
-			class="rail-btn heart-btn"
-			class:starred
-			onclick={heartClick}
-			onpointerdown={heartDown}
-			onpointerup={heartCancel}
-			onpointercancel={heartCancel}
-			onpointerleave={heartCancel}
-			aria-label={starred ? 'Remove from favorites' : 'Add to favorites'}
-			aria-pressed={starred}
-		>
-			<Heart size={24} fill={starred ? 'currentColor' : 'none'} aria-hidden="true" />
-		</button>
+		{#if allowHide}
+			<button class="rail-btn" onclick={onhide} aria-label="Hide this video from the feed">
+				<Trash2 size={24} aria-hidden="true" />
+			</button>
+		{/if}
 	{/if}
 
-	<!-- Autoplay-next toggle: a single SKIP icon, always (no glyph-swap). State is conveyed by
-	     the white `.on` styling when enabled + the toast on toggle — the text label and the
-	     loop-glyph swap were redundant (operator, #482). -->
+	<!-- Keep the toggle mounted at the same bottom inset, so focus and the restore target stay put. -->
 	<button
 		class="rail-btn"
-		class:on={autoAdvance}
-		onclick={onautoadvance}
-		aria-label={autoAdvance ? 'Autoplay next is on' : 'Autoplay next is off'}
-		aria-pressed={autoAdvance}
+		onclick={oncollapse}
+		aria-label={collapsed ? 'Show viewer controls' : 'Hide viewer controls'}
+		aria-expanded={!collapsed}
 	>
-		<SkipForward size={24} aria-hidden="true" />
+		{#if collapsed}
+			<ChevronLeft size={24} aria-hidden="true" />
+		{:else}
+			<ChevronRight size={24} aria-hidden="true" />
+		{/if}
 	</button>
-
-	<button class="rail-btn" onclick={onshare} aria-label="Share or save this video">
-		<Share size={24} aria-hidden="true" />
-	</button>
-
-	<!-- Save the active media to the device: on iOS a File share surfaces the native "Save
-	     Image"/"Save Video" (Save-to-Photos) option; elsewhere it downloads the file directly
-	     (#122). Separate from Share (link) per the operator's confirmed intent. -->
-	<button class="rail-btn" onclick={onsave} aria-label="Save to your device">
-		<Download size={24} aria-hidden="true" />
-	</button>
-
-	<button
-		class="rail-btn"
-		class:on={infoOpen}
-		onclick={oninfo}
-		aria-label="Toggle video info"
-		aria-pressed={infoOpen}
-	>
-		<Info size={24} aria-hidden="true" />
-	</button>
-
-	{#if allowHide}
-		<button class="rail-btn" onclick={onhide} aria-label="Hide this video from the feed">
-			<Trash2 size={24} aria-hidden="true" />
-		</button>
-	{/if}
 </div>
 
 <style>

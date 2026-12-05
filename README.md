@@ -78,6 +78,7 @@ Tuning knobs like preload window, auto-advance and share links are in the [confi
 - **Built for iPhone Safari.** Correct HTTP Range support means playback and seeking work, and only nearby videos hold a decoder.
 - **Videos and photo galleries.** Galleries can have a looping soundtrack.
 - **Controls where your thumb is.** Play, pause, seek, mute, volume and next from on-screen controls. On a keyboard use Up/Down or `j`/`k`, Space and `m`.
+- **Unobstructed viewing.** Use the chevron at the bottom of the right-side controls to collapse them and the info panel. The chevron stays in place to bring them back, including with Tab then Enter or Space. The choice lasts for the tab's session, per feed, including reloads and favorites.
 - **Favorites.** Mark a clip and find it again at `/liked`.
 - **Save and share.** Save a clip to your device, or share a link.
 - **Home-screen app.** On iPhone use Share > Add to Home Screen.

@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/). `package.json` `version` is
 canonical and `VERSION` mirrors it; bump both in the same commit.
 
+## 0.18.3: Collapsible viewer controls
+
+- Add a keyboard-accessible collapse chevron for the right-side viewer controls and info
+  panel. The restore button stays visible, and the choice lasts for the tab's session per
+  feed, across reloads and navigation to favorites.
+
 ## 0.18.2 - Gallery auto scroll
 
 Gallery image cycling now respects the **Autoplay next** setting. With auto scroll

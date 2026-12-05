@@ -39,6 +39,8 @@
 		saveMute,
 		loadInfo,
 		saveInfo,
+		loadControlsCollapsed,
+		saveControlsCollapsed,
 		loadAutoAdvance,
 		saveAutoAdvance,
 		loadVolume,
@@ -143,6 +145,7 @@
 	// its index up (active-only) so Save persists the frame in view. 0 for videos / cover-frame.
 	let activeGalleryFrame = $state(0);
 	let infoOpen = $state(false);
+	let controlsCollapsed = $state(false);
 	let autoAdvance = $state(false);
 	const visible = $derived(applyHidden(allItems, hidden));
 	const activeItem = $derived(visible[activeIndex]);
@@ -802,6 +805,11 @@
 		infoOpen = !infoOpen;
 	}
 
+	function toggleControls() {
+		controlsCollapsed = !controlsCollapsed;
+		saveControlsCollapsed(feedName, controlsCollapsed);
+	}
+
 	async function copyId(name: string | undefined) {
 		if (!name || !navigator.clipboard) return;
 		try {
@@ -847,7 +855,7 @@
 		}
 	}
 	$effect(() => {
-		if (infoOpen) ensureInfoSize(activeItem);
+		if (infoOpen && !controlsCollapsed) ensureInfoSize(activeItem);
 	});
 
 	function hide(name: string | undefined) {
@@ -1381,6 +1389,7 @@
 		// sidesteps the buffered-paused-element unmute WebKit refused — the 0.6.0 first-card two-tap.
 		// A reload recreates the pool fresh, so the bless is per-session.
 		muted = true;
+		controlsCollapsed = loadControlsCollapsed(feedName);
 		infoOpen = loadInfo(feedName);
 		autoAdvance = loadAutoAdvance(feedName, settings.autoAdvance);
 		// Volume is loaded (and probed) BEFORE the pool/gallery elements are created below, so
@@ -1734,6 +1743,8 @@
 		{/each}
 	</div>
 	<ActionRail
+		collapsed={controlsCollapsed}
+		oncollapse={toggleControls}
 		{muted}
 		{volume}
 		showVolume={volumeSettable}
@@ -1776,7 +1787,7 @@
 			<Heart size={52} fill="currentColor" />
 		</div>
 	{/each}
-	{#if infoOpen && activeItem}
+	{#if infoOpen && !controlsCollapsed && activeItem}
 		{@const infoSize = activeItem.size ?? sizeByName[activeItem.name]}
 		<div class="info-overlay">
 			<button class="info-name" onclick={() => copyId(activeItem.name)} title="Copy ID">

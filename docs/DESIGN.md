@@ -100,6 +100,10 @@ favorites chrome `20`, debug overlay `50`.
 Order top to bottom: volume, like, autoplay next, share, save, info, hide (hide only when
 enabled).
 
+The last rail button is a collapse chevron. It uses the same glass circle and focus ring;
+it stays at the rail's bottom safe-area inset when the other buttons and info overlay are
+hidden. A left chevron restores them. The choice is per feed in sessionStorage.
+
 **Back chip and favorites header** (`Feed.svelte`, `/liked`). Same glass circle as the
 rail at top left. The header is a `2.75rem`-tall glass pill beside it with a 16px red heart
 and "Favorites" at `0.9rem`/600.
