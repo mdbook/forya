@@ -16,7 +16,8 @@ stages:
 # ---------------------------------------------------------------------------
 verify:
   stage: verify
-  image: node:20-alpine
+  # The same Node as the Dockerfile, so CI tests what ships (tests/dockerfile.test.ts).
+  image: node:24.24.0-alpine
   script:
     - npm ci
     - npm run check

@@ -259,7 +259,12 @@ export async function revokeShare(
 	return run;
 }
 
-/** The shares owned by `owner` (for a future "my shares" view). Sorted by `created`. ZERO
+/** The public URL of a token: PUBLIC_SHARE_BASE when configured, else the request origin. */
+export function shareUrl(token: string, origin: string): string {
+	return `${(config.shareBase || origin).replace(/\/+$/, '')}/share/${token}`;
+}
+
+/** The shares owned by `owner` (listed by GET /api/share, 0.19.0). Sorted by `created`. ZERO
  *  fs when disabled; throws when the store is unreadable. */
 export async function readShares(
 	owner: string = SHARED_OWNER,

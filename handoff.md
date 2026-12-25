@@ -59,10 +59,12 @@ forya's scanner reads **flat AND structured** layouts, per item, permanently —
   container's magic bytes = a per-file read = exactly the I/O the readdir-only scan avoids. If gallery-dl
   ext-drift ever drops a file, the fix is sniff-ONLY-unrecognized-ext (a bounded fast-follow), not a full
   sniff.
-- **Fast-follows deferred (not in 0.14.0):** (1) content-sniff for ext-drift; (2) posters for NESTED
-  videos (the poster route still uses the flat `safeMediaPath` guard → a nested video gets no poster,
-  graceful; couple this to the first nested-video write opt-in). Nested WRITE support + the flat→nested
-  migration runbook are ingester-side + operator-scheduled.
+- **Fast-follow deferred (not in 0.14.0):** content-sniff for ext-drift. Nested WRITE support + the
+  flat→nested migration runbook are ingester-side + operator-scheduled. (Posters for clips in `videos/`
+  landed in 0.19.0: both poster routes use `lstatMediaFile`, the same probe as the media route.)
+- **`lstat` alone does not contain a nested layout (0.19.0).** It inspects only the last path component,
+  so a linked `videos/` or `galleries/<id>/` folder led out of the library. `lstatMediaFile` also compares
+  real paths, but only for candidates below the root: a flat library pays no extra fs call.
 
 ## Why this rewrite exists
 
@@ -148,13 +150,15 @@ rollback.
   - **0.3.1 lazy-load.** The page no longer inlines the whole manifest (6.7MB on
     liked) into the SSR payload — it sends only the first page (`FIRST_PAGE` = 24)
     plus `seed` + `total`. `Feed` lazy-loads the rest near the scroll tail via
-    `/api/feed?shuffle=1&seed=<same>&offset&limit` (additive params; the no-param
-    default contract is untouched). Threading the **same seed** makes
+    `/api/feed?shuffle=1&seed=<same>&after=<last name>&limit` (additive params; the
+    no-param default contract is untouched). Threading the **same seed** makes
     `seededShuffle` deterministic, so each page continues the same order (client
-    dedupes by name). **Edge:** the scan cache (see below) re-scans only when the
-    dir changes, so within a stable dir the continuing order is consistent; an
-    add/remove mid-session re-scans and could shift the tail (dupes/gaps) —
-    acceptable for a homelab feed.
+    dedupes by name).
+  - **0.19.0 stable order.** `seededShuffle` sorts by a per-item hash of seed and name,
+    and pages continue after a NAME, not an offset. Don't go back to Fisher-Yates or
+    `offset` in the client: with either, one clip added, removed or hidden mid-session
+    shifts the rest and causes repeats and gaps. A new clip that sorts before the cursor
+    shows on the next page load.
 - **Scan cache: dir-mtime invalidation + single-flight (0.3.2).** `scanVideos`
   caches the directory walk in-process and invalidates it by the **directory's
   mtime**, not a wall-clock TTL. The old ~10s TTL was _shorter_ than the largest
@@ -173,6 +177,10 @@ rollback.
   a names-only readdir fingerprint (count + hash, mtime-independent) — not built,
   but the drop-in replacement. The `resolveRange`/Range surface of `videos.ts` is
   untouched by all of this (0.3.2 changed only the scan/cache block).
+  - **0.19.0: the key is the mtime of EVERY walked directory**, not only the root. A
+    dir's mtime does not move when a subdir's entries change, so files landing in
+    `videos/`, `galleries/` or `galleries/<id>/` stayed invisible. Cost: one background
+    `stat` per walked dir per revalidate, still a single one for a flat library.
   - **0.7.0 — serve-stale feed + readdir-only scan (supersedes the request-path
     scan above).** Cold `/api/feed` on liked was ~24s because the scan did one
     `fsp.stat` **per file** (12k files × a CIFS round-trip), on the request path. A

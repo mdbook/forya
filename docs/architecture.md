@@ -18,7 +18,8 @@ forya is one SvelteKit app (Svelte 5, TypeScript, Node adapter) that serves both
 Videos can live directly in `VIDEO_DIR` or its `videos/` subdirectory. Supported
 extensions are `.mp4`, `.mov`, `.webm`, and `.m4v`. Files are served as-is, so
 browser codec support matters. Arbitrary nested video directories aren't scanned.
-Dotfiles and `*.partial` files are ignored by default.
+Dotfiles and `*.partial` files are ignored by default. The server only hands out the
+media types listed here, and nothing reached through a link that leads out of `VIDEO_DIR`.
 
 Photo posts use an alphanumeric post ID, such as `abc123.jpg` for a single image
 or `abc123_01.jpg`, `abc123_02.jpg` for an ordered gallery. Supported images are
@@ -46,11 +47,16 @@ Keyboard controls: Up/Down or `j`/`k` to move, Space to play/pause, `m` to mute.
 | `/api/media/<name>`            | GET/HEAD media bytes, with Range support.                  |
 | `/api/poster/<name>?v=<mtime>` | Generated JPEG or 204 if unavailable; requires posters.    |
 | `/api/starred`                 | GET favorites; PUT/DELETE `/api/starred/<name>` to toggle. |
+| `/api/share`                   | Lists share links; requires DATA_DIR.                      |
+| `/api/share/<name>`            | GET creates the share link, DELETE revokes it.             |
+| `/share/<token>`               | Public page for one shared clip or gallery.                |
 | `/api/healthz`                 | Health check, returns 200 when serving.                    |
 | `/manifest.webmanifest`        | Home-screen manifest branded with FEED_NAME.               |
 
-`/api/feed` accepts `?shuffle=1&seed=N` for repeatable shuffling and
-`?offset=O&limit=L` for pagination. Items have `name`, `url`, and `type`;
+`/api/feed` accepts `?shuffle=1&seed=N` for repeatable shuffling. For pagination use
+`?after=<name>&limit=L`, where `<name>` is the last item you have: clips added, removed
+or hidden in between cause no repeats or gaps. `?offset=O&limit=L` pages by position
+instead. Items have `name`, `url`, and `type`;
 `size` and `mtime` may be absent with posters disabled. Gallery items also have
 an ordered `media` array and optionally an `audio` object. A cold feed may report
 `warming: true` while its initial background scan finishes.

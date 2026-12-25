@@ -57,7 +57,9 @@ drift in its own change.
 - Write only under `DATA_DIR`. Write JSON stores atomically: write a temp file
   (`<file>.tmp.<pid>.<seq>`), then `rename` over the target. Serialize writers to the same
   store through its queue.
-- Resolve every client-supplied name through `safeMediaPath` before touching disk.
+- Open a client-named media file only through `lstatMediaFile`. It checks the name, the media
+  type, hidden files, symlinks and the real path. A name that is only stored goes through
+  `safeMediaPath`, or `isShareable` for share links.
 - Never read a media file into memory. Stream it with
   `fs.createReadStream(path, { start, end })`.
 - Keep ffmpeg and other slow work off the request path. Background workers are
@@ -152,16 +154,14 @@ npm run check && npm run lint && npm run format:check && npm test
 
 ## Known drift
 
-1. CI's `verify` job runs on `node:20-alpine`, while the `Dockerfile` and
-   `CONTRIBUTING.md` target Node 24.
-2. `AGENTS.md` describes a `dev` to `main` release flow; recent history merges feature
+1. `AGENTS.md` describes a `dev` to `main` release flow; recent history merges feature
    branches straight into `main`.
-3. Commit subjects mix plain imperative lines, `area:` prefixes, `<version>:` prefixes and
+2. Commit subjects mix plain imperative lines, `area:` prefixes, `<version>:` prefixes and
    a few conventional prefixes (`docs:`, `chore:`, `test:`).
-4. Gated-off `404`s use two forms: `error(404, 'not found')` and
+3. Gated-off `404`s use two forms: `error(404, 'not found')` and
    `new Response(null, { status: 404 })` (for example `api/starred/[name]`).
-5. Test file names mix camelCase (`dataCache.test.ts`) and kebab-case
+4. Test file names mix camelCase (`dataCache.test.ts`) and kebab-case
    (`hidden-server.test.ts`, `poster-route.test.ts`).
-6. Code comments cite `SPEC §n` sections, but no spec file ships in the repo.
-7. Some comments and docs name specific deployments or instances instead of staying
+5. Code comments cite `SPEC §n` sections, but no spec file ships in the repo.
+6. Some comments and docs name specific deployments or instances instead of staying
    deployment-neutral.

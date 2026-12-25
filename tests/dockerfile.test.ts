@@ -19,6 +19,13 @@ describe('Dockerfile security floors (CVE-2026-111497)', () => {
 		}
 	});
 
+	it('CI runs the checks on the Node image that ships', () => {
+		const ci = readFileSync(new URL('../.gitlab-ci.yml', import.meta.url), 'utf8');
+		const ciImages = [...ci.matchAll(/^\s+image: (node:\S+)/gm)].map((match) => match[1]);
+		const [shipped] = [...dockerfile.matchAll(/^FROM (node:\S+)/gm)].map((match) => match[1]);
+		expect(ciImages).toEqual([shipped]);
+	});
+
 	it('requires and upgrades patched system Brotli in the runtime stage', () => {
 		const runtime = dockerfile.split(/^FROM /m).at(-1)!;
 		expect(runtime).toMatch(/^RUN apk add\b[^\n]*--upgrade\b[^\n]*'brotli-libs>=1\.2\.1-r0'/m);

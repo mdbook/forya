@@ -1,7 +1,6 @@
-import fsp from 'node:fs/promises';
 import type { RequestHandler } from './$types';
 import { config } from '$lib/server/config';
-import { safeMediaPath } from '$lib/server/videos';
+import { lstatMediaFile } from '$lib/server/mediaServe';
 import { readPoster } from '$lib/server/poster';
 import { enqueueGeneration } from '$lib/server/worker';
 
@@ -16,24 +15,18 @@ import { enqueueGeneration } from '$lib/server/worker';
 // volume — a feed with a volume only for `starred` (POSTERS off) 204s here and never
 // reaches `enqueueGeneration`, so it spawns ZERO ffmpeg (this route is the worker's
 // only trigger — there is no boot bulk-encode). The name is resolved with the same
-// `safeMediaPath` guard as the media route (no traversal), then `lstat`'d so a
-// symlink planted in VIDEO_DIR is rejected rather than followed out of the dir (F7).
+// `lstatMediaFile` probe as the media route, so a clip in `videos/` gets a poster too
+// (0.19.0) and every guard there applies here: no traversal, symlinks rejected rather
+// than followed out of the dir (F7), supported media types only.
 // Any error degrades to 204 — never a 500, never a stall.
 export const GET: RequestHandler = async ({ params, url }) => {
 	if (!config.posters) return new Response(null, { status: 204 });
 
 	const name = params.name;
-	const full = safeMediaPath(name, config.videoDir);
-	if (full === null) return new Response(null, { status: 204 });
-
-	let mtimeMs: number;
-	try {
-		const st = await fsp.lstat(full); // lstat: never follow a symlink out of the dir
-		if (!st.isFile()) return new Response(null, { status: 204 });
-		mtimeMs = st.mtimeMs;
-	} catch {
-		return new Response(null, { status: 204 });
-	}
+	const found = await lstatMediaFile(name);
+	if (found === null) return new Response(null, { status: 204 });
+	const { full } = found;
+	const { mtimeMs } = found.st;
 
 	// `key` is the SERVE-attempt cache key: prefer the client-supplied manifest mtime
 	// (`?v=`) so a fresh manifest hits its cached poster directly; fall back to the stat.

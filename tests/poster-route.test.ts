@@ -60,4 +60,39 @@ describe('poster route #3 — generation keys on the authoritative file mtime, n
 		expect(passedKey).not.toBe(staleV); // ★ NOT the stale client ?v= (the #3 bug)
 		expect(passedPath).toBe(file);
 	});
+
+	it('0.19.0: a clip in videos/ gets a poster, on the feed route and on the share route', async () => {
+		const file = path.join(videoDir, 'videos', 'clip.mp4');
+		await fsp.mkdir(path.dirname(file));
+		await fsp.writeFile(file, Buffer.alloc(10));
+		const { mtimeMs } = await fsp.stat(file);
+		vi.stubEnv('DATA_DIR', dataDir);
+		vi.stubEnv('POSTERS', '1');
+		vi.stubEnv('VIDEO_DIR', videoDir);
+		vi.resetModules();
+
+		const worker = await import('../src/lib/server/worker');
+		const spy = vi.spyOn(worker, 'enqueueGeneration').mockReturnValue(false);
+		const { GET } = await import('../src/routes/api/poster/[name]/+server');
+		const miss = await (GET as RequestHandler)(ev('clip.mp4', mtimeMs));
+		expect(miss.status).toBe(204);
+		expect(spy).toHaveBeenCalledWith('clip.mp4', mtimeMs, file); // generation is kicked
+
+		// The worker's output, without ffmpeg: a tiny valid JPEG under the same key.
+		const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+		const { generatePoster } = await import('../src/lib/server/poster');
+		expect(await generatePoster('clip.mp4', mtimeMs, file, async () => jpeg)).toBe(true);
+		const hit = await (GET as RequestHandler)(ev('clip.mp4', mtimeMs));
+		expect(hit.status).toBe(200);
+		expect(hit.headers.get('content-type')).toBe('image/jpeg');
+
+		const { mintShare } = await import('../src/lib/server/share');
+		const token = await mintShare('clip.mp4');
+		const share = await import('../src/routes/share/[token]/poster/+server');
+		const shared = await (share.GET as unknown as RequestHandler)({
+			params: { token }
+		} as unknown as Parameters<RequestHandler>[0]);
+		expect(shared.status).toBe(200);
+		expect(Buffer.from(await shared.arrayBuffer())).toEqual(jpeg);
+	});
 });

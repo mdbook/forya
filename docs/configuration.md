@@ -17,7 +17,7 @@ The app reads these directly. Except for `POSTERS`, Compose doesn't pass them th
 
 | Variable            | Default   | Purpose                                                     |
 | ------------------- | --------- | ----------------------------------------------------------- |
-| `IGNORE_HIDDEN`     | `true`    | Skip dotfiles and unfinished `*.partial` files.             |
+| `IGNORE_HIDDEN`     | `true`    | Don't list or serve dotfiles and `*.partial` files.         |
 | `ALLOW_HIDE`        | `false`   | Show the hide control; saved across devices with DATA_DIR.  |
 | `PRELOAD_AHEAD`     | `3`       | Number of upcoming video cards kept ready.                  |
 | `PRELOAD_BEHIND`    | `2`       | Number of previous video cards kept ready.                  |
@@ -28,6 +28,8 @@ The app reads these directly. Except for `POSTERS`, Compose doesn't pass them th
 | `DEBUG_PLAYBACK`    | `false`   | Show a diagnostic playback overlay.                         |
 | `PORT`              | `3000`    | Container listen port; keep aligned with port mapping.      |
 | `HOST`              | `0.0.0.0` | Container listen address, not the host's published address. |
+
+Share links that work without your password also need a proxy exemption, see [public share links](install.md#public-share-links).
 
 To run several independent feeds, give each one its own container, video mount,
 data volume, feed name and host port.

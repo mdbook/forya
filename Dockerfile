@@ -1,12 +1,12 @@
-# Node 24.22.1 includes the bundled Brotli fix for CVE-2026-111497.
-FROM node:24.22.1-alpine AS build
+# Node 24.24.0 is the 2026-12-07 security release; it keeps the Brotli fix for CVE-2026-111497.
+FROM node:24.24.0-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev
 
-FROM node:24.22.1-alpine
+FROM node:24.24.0-alpine
 WORKDIR /app
 # Build provenance (0.5.4): CI passes the commit SHA via `--build-arg BUILD_SHA`;
 # baked as a runtime ENV so config.ts can surface it in the DEBUG_PLAYBACK overlay

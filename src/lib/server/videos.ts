@@ -100,6 +100,20 @@ export function isHidden(name: string): boolean {
 	return name.startsWith('.') || name.endsWith('.partial');
 }
 
+/** May this file name be served at all (0.19.0)? Only the media types the scan knows, and
+ *  no hidden file while IGNORE_HIDDEN is on: the same rules the scan applies, so a file the
+ *  feed skips cannot be fetched by guessing its name either. */
+export function isServable(name: string, ignoreHidden: boolean = config.ignoreHidden): boolean {
+	if (ignoreHidden && isHidden(name)) return false;
+	return Object.hasOwn(MIME_BY_EXT, path.extname(name).toLowerCase());
+}
+
+/** May a share link point at this name (0.19.0)? A servable file, or a gallery's bare `<id>`
+ *  (its frames are checked again when served). Includes the `safeMediaPath` guard. */
+export function isShareable(name: string): boolean {
+	return safeMediaPath(name) !== null && (ID_RE.test(name) || isServable(name));
+}
+
 // ---------------------------------------------------------------------------
 // Dir scan + serve-stale-while-revalidate manifest (0.7.0)
 //
@@ -126,11 +140,13 @@ export function isHidden(name: string): boolean {
 interface ScanCache {
 	key: string;
 	items: FeedItem[];
-	/** Directory mtime (ms) the items were scanned at. A dir's mtime bumps on entry
-	 *  add/remove/rename (incl. `.partial` → final), so a background revalidate
-	 *  re-walks only when it moved and otherwise just costs one dir-stat — and that
-	 *  stat is on the BACKGROUND path, never a request. */
-	dirMtimeMs: number;
+	/** EVERY directory the scan walked → its mtime (ms) just before it was read. A dir's
+	 *  mtime bumps on entry add/remove/rename (incl. `.partial` → final) but NOT when a
+	 *  subdir's entries change, so the root alone misses a file landing in `videos/`,
+	 *  `galleries/` or `galleries/<id>/` (0.19.0). A background revalidate re-walks only
+	 *  when one of these moved and otherwise costs one stat per walked dir (one in total for
+	 *  a flat library), always on the BACKGROUND path, never a request. */
+	dirs: Map<string, number>;
 	/** When the last background revalidate was kicked (ms) — throttles routine
 	 *  revalidation to once per REVALIDATE_INTERVAL_MS so a busy feed doesn't
 	 *  re-scan on every request. */
@@ -165,17 +181,34 @@ async function dirMtimeMs(videoDir: string): Promise<number> {
 	}
 }
 
+/** True while every directory of the last scan still has the mtime it was read at. */
+async function dirsUnchanged(dirs: ReadonlyMap<string, number>): Promise<boolean> {
+	for (const [dir, mtime] of dirs) {
+		if ((await dirMtimeMs(dir)) !== mtime) return false;
+	}
+	return true;
+}
+
 /** The directory walk → manifest items, name-asc. Missing/unreadable dir → empty
  *  feed (not an error; stateless serving). When `cheap`, does NOT stat per file
- *  (Approach B): `size`/`mtime` are left undefined. */
+ *  (Approach B): `size`/`mtime` are left undefined. Fills `dirs` with every directory
+ *  walked and its mtime (see ScanCache.dirs). */
 async function doScan(
 	videoDir: string,
 	ignoreHidden: boolean,
-	cheap: boolean
+	cheap: boolean,
+	dirs: Map<string, number>
 ): Promise<FeedItem[]> {
+	// Take the mtime BEFORE the readdir: an entry that lands in between is then seen as a
+	// change by the next revalidate, never missed.
+	const readDir = async (dir: string) => {
+		dirs.set(dir, await dirMtimeMs(dir));
+		return fsp.readdir(dir, { withFileTypes: true });
+	};
+
 	let entries;
 	try {
-		entries = await fsp.readdir(videoDir, { withFileTypes: true });
+		entries = await readDir(videoDir);
 	} catch {
 		return [];
 	}
@@ -190,17 +223,20 @@ async function doScan(
 	const RANK_ROOT = 0;
 	const RANK_GALLERIES_FLAT = 1;
 	const RANK_NESTED = 2;
-	const galleries: Record<string, Map<string, { name: string; type: string; rank: number }>> = {};
-	const audioById: Record<string, { name: string; type: string; rank: number }> = {};
-	const singleImages: Record<string, { name: string; type: string; rank: number }> = {};
-	const videos: Record<string, FeedItem> = {};
+	// Maps, not plain objects: ids come from file names, and an id like `constructor`
+	// would hit an inherited property and make the whole scan throw (0.19.0).
+	const galleries = new Map<string, Map<string, { name: string; type: string; rank: number }>>();
+	const audioById = new Map<string, { name: string; type: string; rank: number }>();
+	const singleImages = new Map<string, { name: string; type: string; rank: number }>();
+	const videos = new Map<string, FeedItem>();
 
 	// Accumulate a gallery frame under `id` at index `nn`, with public (normalized flat-form) name
 	// `publicName` (ext case PRESERVED — physical files are case-sensitive). Higher rank wins a same-index
 	// collision (nested > galleries-flat > root); cross-layout copies are byte-identical so this is a
 	// determinism tiebreak, not a content choice.
 	const addFrame = (id: string, nn: string, publicName: string, rank: number) => {
-		const g = (galleries[id] ??= new Map());
+		let g = galleries.get(id);
+		if (!g) galleries.set(id, (g = new Map()));
 		const prev = g.get(nn);
 		if (!prev || rank > prev.rank)
 			g.set(nn, { name: publicName, type: mimeFromExt(publicName), rank });
@@ -208,22 +244,22 @@ async function doScan(
 	// Accumulate a gallery soundtrack under `id`. Prefer `.m4a` (AAC) over `.mp3` (as pre-v0.14.0); among
 	// the same audio class, higher rank wins. Attached to the gallery ONLY if `id` has frames (emit below).
 	const addAudio = (id: string, publicName: string, isM4a: boolean, rank: number) => {
-		const prev = audioById[id];
+		const prev = audioById.get(id);
 		const prevM4a = prev?.type === 'audio/mp4';
 		if (!prev || (isM4a && !prevM4a) || (isM4a === prevM4a && rank > prev.rank)) {
-			audioById[id] = { name: publicName, type: mimeFromExt(publicName), rank };
+			audioById.set(id, { name: publicName, type: mimeFromExt(publicName), rank });
 		}
 	};
 	// Accumulate a bare single image under `id` (reddit's 1-image post → 1-frame gallery). Higher rank wins.
 	const addSingle = (id: string, publicName: string, rank: number) => {
-		const prev = singleImages[id];
+		const prev = singleImages.get(id);
 		if (!prev || rank > prev.rank)
-			singleImages[id] = { name: publicName, type: mimeFromExt(publicName), rank };
+			singleImages.set(id, { name: publicName, type: mimeFromExt(publicName), rank });
 	};
 	// Accumulate a video, keyed + identified by its full basename (deduped across root/`videos/` — same
 	// bytes). Stats its REAL physical path on the poster (non-cheap) path only.
 	const addVideo = async (name: string, physicalPath: string) => {
-		if (videos[name]) return;
+		if (videos.has(name)) return;
 		const item: FeedItem = {
 			name,
 			url: `/api/media/${encodeURIComponent(name)}`,
@@ -238,7 +274,7 @@ async function doScan(
 				return;
 			}
 		}
-		videos[name] = item;
+		videos.set(name, item);
 	};
 	// Classify one FLAT-named file (root or `galleries/`-flat) into the accumulators at the given rank.
 	// Same matcher order + semantics as pre-v0.14.0 (frame → audio → single → video → ignore); the public
@@ -276,7 +312,7 @@ async function doScan(
 		const gdir = path.join(videoDir, 'galleries');
 		let gents: import('node:fs').Dirent[];
 		try {
-			gents = await fsp.readdir(gdir, { withFileTypes: true });
+			gents = await readDir(gdir);
 		} catch {
 			gents = [];
 		}
@@ -293,7 +329,7 @@ async function doScan(
 				if (!ID_RE.test(id)) continue;
 				let nents;
 				try {
-					nents = await fsp.readdir(path.join(gdir, id), { withFileTypes: true });
+					nents = await readDir(path.join(gdir, id));
 				} catch {
 					continue;
 				}
@@ -329,7 +365,7 @@ async function doScan(
 		const vdir = path.join(videoDir, 'videos');
 		let vents: import('node:fs').Dirent[];
 		try {
-			vents = await fsp.readdir(vdir, { withFileTypes: true });
+			vents = await readDir(vdir);
 		} catch {
 			vents = [];
 		}
@@ -342,7 +378,7 @@ async function doScan(
 	}
 
 	// Emit VIDEOS (deduped by basename; identity = full `<id>.<ext>`, unchanged from pre-v0.14.0).
-	for (const name in videos) items.push(videos[name]);
+	for (const item of videos.values()) items.push(item);
 
 	// Emit one gallery FeedItem per post id: frames ordered by the 2-digit `NN` (zero-padded → lexicographic
 	// === carousel order), UNIONED across layouts + deduped by index (nested-wins) in `galleries[id]`.
@@ -350,8 +386,8 @@ async function doScan(
 	// so it can't collide with a video's `<id>.<ext>`). `url`/`type` mirror the first frame; the carousel
 	// reads `media[]`. A frame's `name`/`url` is its NORMALIZED flat-form public name (`<id>_NN.<ext>`)
 	// regardless of physical layout — `resolveMediaCandidates` maps it to the bytes. No size/mtime.
-	for (const id in galleries) {
-		const frames = [...galleries[id].entries()]
+	for (const [id, byIndex] of galleries) {
+		const frames = [...byIndex.entries()]
 			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 			.map(([, f]) => ({
 				name: f.name,
@@ -363,7 +399,7 @@ async function doScan(
 		// presence-check is the "gallery-audio IFF frames exist" disambiguator: a frame-less orphan audio
 		// (tiktok #1785 — genuine music posts / yt-dlp leftovers) has no `galleries[id]`, so it never
 		// reaches this loop and is dropped, under BOTH flat and nested. Absent field ⇒ silent gallery.
-		const a = audioById[id];
+		const a = audioById.get(id);
 		if (a)
 			item.audio = { name: a.name, url: `/api/media/${encodeURIComponent(a.name)}`, type: a.type };
 		items.push(item);
@@ -371,9 +407,8 @@ async function doScan(
 
 	// Single-image posts → single-frame galleries. Reuses the gallery item type; bare `<id>` name. Skip an
 	// id that already produced a multi-frame gallery (a post is single OR multi — multi wins, no duplicate).
-	for (const id in singleImages) {
-		if (galleries[id]) continue;
-		const s = singleImages[id];
+	for (const [id, s] of singleImages) {
+		if (galleries.has(id)) continue;
 		const frame = { name: s.name, url: `/api/media/${encodeURIComponent(s.name)}`, type: s.type };
 		items.push({ name: id, url: frame.url, type: frame.type, media: [frame] });
 	}
@@ -382,7 +417,7 @@ async function doScan(
 	// /api/feed seeded-shuffle paging stay coherent without mtime. Code-unit compare
 	// (not localeCompare) so it's environment-independent. The UI always shuffles,
 	// so this base order is never user-visible — it only has to be stable + total.
-	items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+	items.sort((a, b) => compareNames(a.name, b.name));
 	return items;
 }
 
@@ -401,7 +436,7 @@ function scanKey(videoDir: string, ignoreHidden: boolean, cheap: boolean): strin
  * This is the BACKGROUND revalidate worker (and the test seam): it blocks on the
  * scan and returns the items. Request handlers must use `getFeed()` instead (which
  * never awaits a CIFS scan). Single-flight: concurrent callers share one scan; a
- * stable directory (unchanged mtime) reuses the cache without re-walking.
+ * stable library (no walked directory's mtime moved) reuses the cache without re-walking.
  * `cheap` defaults to "poster feature off" (`!config.posters`) — the readdir-only
  * path. NOTE (0.8.0): the gate is the POSTERS feature, NOT the bare DATA_DIR volume.
  * A feed can have a `DATA_DIR` (for `starred`) yet `POSTERS` off → it STAYS cheap,
@@ -422,23 +457,28 @@ export async function scanVideos(
 	// `inflight` is assigned synchronously from this IIFE's returned promise — the
 	// body runs up to its first `await` and suspends, but the assignment below has
 	// already happened by the time any other caller runs. Cache validity needs the
-	// dir mtime (one cheap stat); a matching mtime reuses the cached items.
+	// walked dirs' mtimes (cheap stats); all matching reuses the cached items.
 	const promise = (async () => {
-		const mtime = await dirMtimeMs(videoDir);
-		if (scanCache && scanCache.key === key && scanCache.dirMtimeMs === mtime) {
-			scanCache.checkedAt = Date.now();
-			return scanCache.items;
+		const cached = scanCache;
+		if (cached && cached.key === key && (await dirsUnchanged(cached.dirs))) {
+			cached.checkedAt = Date.now();
+			return cached.items;
 		}
-		const items = await doScan(videoDir, ignoreHidden, cheap);
-		scanCache = { key, items, dirMtimeMs: mtime, checkedAt: Date.now() };
+		const dirs = new Map<string, number>();
+		const items = await doScan(videoDir, ignoreHidden, cheap, dirs);
+		scanCache = { key, items, dirs, checkedAt: Date.now() };
 		return items;
 	})();
 
 	// Clear on SETTLE (not just resolve) so a failed scan retries, not poisons.
 	inflight = { key, promise };
-	promise.finally(() => {
+	// `then(clear, clear)`, not `finally`: `finally` returns a SECOND promise that rejects
+	// too, and nothing handled that one, so a failed scan could stop the server (0.19.0).
+	// Callers still see the rejection on `promise` itself.
+	const clear = () => {
 		if (inflight?.promise === promise) inflight = null;
-	});
+	};
+	void promise.then(clear, clear);
 	return promise;
 }
 
@@ -494,29 +534,55 @@ export function getFeed(
 
 // ---------------------------------------------------------------------------
 // Deterministic seeded shuffle (stable client paging across requests)
+//
+// 0.19.0: an item's place depends only on (seed, its own name), never on the other items.
+// A list-wide shuffle (Fisher-Yates) reorders EVERYTHING when one clip is added, removed or
+// hidden, so a client paging through it saw repeats and gaps. Here the rest keep their order,
+// and a page can continue after a NAME instead of a position that has shifted.
 // ---------------------------------------------------------------------------
 
-/** mulberry32 — small deterministic PRNG. */
-function mulberry32(seed: number): () => number {
-	let a = seed >>> 0;
-	return () => {
-		a |= 0;
-		a = (a + 0x6d2b79f5) | 0;
-		let t = Math.imul(a ^ (a >>> 15), 1 | a);
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
+/** Code-unit name compare: environment-independent, unlike localeCompare. */
+function compareNames(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Fisher-Yates shuffle seeded by `seed` — deterministic for a given (input, seed). */
-export function seededShuffle<T>(items: readonly T[], seed: number): T[] {
-	const out = items.slice();
-	const rand = mulberry32(seed >>> 0);
-	for (let i = out.length - 1; i > 0; i--) {
-		const j = Math.floor(rand() * (i + 1));
-		[out[i], out[j]] = [out[j], out[i]];
-	}
-	return out;
+/** murmur3's 32-bit finalizer: spreads every input bit over the whole result. */
+function mix32(h: number): number {
+	h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+	h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+	return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** Per-item sort key: FNV-1a over the name, started from the seed. */
+function shuffleKey(name: string, seed: number): number {
+	let h = mix32(seed ^ 0x811c9dc5);
+	for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+	return mix32(h);
+}
+
+/** Shuffle by per-item key (name breaks a tie) — deterministic for a given (name, seed). */
+export function seededShuffle<T extends { name: string }>(items: readonly T[], seed: number): T[] {
+	return items
+		.map((item) => ({ item, key: shuffleKey(item.name, seed) }))
+		.sort((a, b) => a.key - b.key || compareNames(a.item.name, b.item.name))
+		.map(({ item }) => item);
+}
+
+/**
+ * The part of an ordered feed that comes after the item named `cursor` (0.19.0). `seed` is the
+ * one the list was shuffled with, or null for the default name order. The cursor's place is
+ * computed from its name, so it works even when that item has since been removed or hidden.
+ */
+export function itemsAfter<T extends { name: string }>(
+	items: readonly T[],
+	cursor: string,
+	seed: number | null
+): T[] {
+	if (seed === null) return items.filter((it) => compareNames(it.name, cursor) > 0);
+	const cursorKey = shuffleKey(cursor, seed);
+	return items.filter(
+		(it) => (shuffleKey(it.name, seed) - cursorKey || compareNames(it.name, cursor)) > 0
+	);
 }
 
 // ---------------------------------------------------------------------------

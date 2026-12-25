@@ -33,7 +33,8 @@
 	import Heart from '@lucide/svelte/icons/heart';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import { hasGifFrame } from '$lib/gallery';
-	import type { FeedItem, FeedSettings } from '$lib/types';
+	import { feedPageUrl, isLastPage } from '$lib/paging';
+	import type { Feed as FeedPage, FeedItem, FeedSettings } from '$lib/types';
 	import { pickSaveTarget } from '$lib/save';
 	import {
 		saveMute,
@@ -66,7 +67,7 @@
 		items: FeedItem[];
 		feedName: string;
 		settings: FeedSettings;
-		/** Total items in the shuffled feed, for the lazy-load stop condition. */
+		/** Total items in the feed at load time: tells whether there is more than `items`. */
 		total: number;
 		/** Per-request shuffle seed — threaded to /api/feed so each lazily-fetched page
 		 *  continues the SAME order (deterministic seededShuffle). */
@@ -85,19 +86,22 @@
 	const allItems = $derived([...items, ...extra]);
 	let fetching = $state(false);
 	const PAGE = 24;
+	// Nothing left to load. Counting against `total` is only right for the first page: clips
+	// added, removed or hidden later change the real total (0.19.0).
+	let exhausted = $state(untrack(() => items.length >= total));
 
 	async function loadMore() {
-		if (fetching || allItems.length >= total) return;
+		if (fetching || exhausted) return;
 		fetching = true;
 		try {
-			const res = await fetch(
-				`/api/feed?shuffle=1&seed=${seed}&offset=${allItems.length}&limit=${PAGE}`
-			);
+			// Continue after the last item we have, by name: a position would shift (0.19.0).
+			const res = await fetch(feedPageUrl(seed, allItems.at(-1)?.name, PAGE));
 			if (res.ok) {
-				const data: { items?: FeedItem[] } = await res.json();
+				const data: FeedPage = await res.json();
 				const have = new Set(allItems.map((i) => i.name));
-				const fresh = (data.items ?? []).filter((i) => !have.has(i.name));
+				const fresh = data.items.filter((i) => !have.has(i.name));
 				if (fresh.length) extra = [...extra, ...fresh];
+				exhausted = isLastPage(data, PAGE);
 			}
 		} catch {
 			/* offline / transient — retried on the next near-tail scroll */

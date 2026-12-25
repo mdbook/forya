@@ -1,14 +1,14 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { config } from '$lib/server/config';
-import { getFeed, isVideoFile, safeMediaPath } from '$lib/server/videos';
+import { getFeed, isShareable, isVideoFile } from '$lib/server/videos';
 import { resolveShare } from '$lib/server/share';
 
 // GET /share/<token> — UNAUTH (the hub bypasses forward-auth for `/share/*` ONLY) — a minimal
 // STANDALONE player for the ONE clip the token authorizes. CURE-IRRELEVANT by construction: a
 // plain `<video controls playsinline>`, NO pool/gesture/bless/Feed import, so it can never do an
 // ungestured unmuted `play()` — it lives entirely outside the feed's sound-on cure machine.
-// Uniform 404 for ANY miss (unknown/revoked/disabled token, or a name that fails `safeMediaPath`)
+// Uniform 404 for ANY miss (unknown/revoked/disabled token, or a name that fails `isShareable`)
 // — no existence oracle. The token IS the capability, so `Referrer-Policy: no-referrer` keeps it
 // out of the `Referer` header on outbound requests, and the page is `no-store`. Rendered
 // server-side (no SvelteKit client app, no token in any logged feed URL).
@@ -133,9 +133,10 @@ function retryPage(): string {
 export const GET: RequestHandler = async (event) => {
 	const { params } = event;
 	const resolved = await resolveShare(params.token, config.dataDir);
-	// defense-in-depth: the token may resolve, but the name STILL goes through safeMediaPath
-	// (never trust the stored payload as a path) before we reference it.
-	if (!resolved || safeMediaPath(resolved.name, config.videoDir) === null) error(404, 'not found');
+	// defense-in-depth: the token may resolve, but the name STILL goes through isShareable
+	// (never trust the stored payload as a path; it holds the safeMediaPath guard) before we
+	// reference it. That also closes links minted for unsupported files before 0.19.0.
+	if (!resolved || !isShareable(resolved.name)) error(404, 'not found');
 
 	// Absolute base for the og:* URLs — identical construction to the mint route (incl. the
 	// trailing-slash strip) so og:url EQUALS the minted share URL. PUBLIC_SHARE_BASE is the

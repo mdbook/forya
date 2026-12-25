@@ -10,9 +10,26 @@
 import { error } from '@sveltejs/kit';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { config } from './config';
-import { mimeFromExt, resolveMediaCandidates, resolveRange, weakETag } from './videos';
+import { isServable, mimeFromExt, resolveMediaCandidates, resolveRange, weakETag } from './videos';
+
+/**
+ * Is `full`'s REAL path inside the REAL media root (0.19.0)? `lstat` only inspects the last
+ * path component, so a linked `videos/`, `galleries/` or `galleries/<id>/` folder would
+ * otherwise lead out of the library. The root itself may be a link: both sides are resolved.
+ * A file directly in the root has no folder in between, so a flat library pays no extra fs call.
+ */
+async function insideRoot(full: string, videoDir: string): Promise<boolean> {
+	if (path.dirname(full) === path.resolve(videoDir)) return true;
+	try {
+		const rel = path.relative(await fsp.realpath(videoDir), await fsp.realpath(full));
+		return rel !== '' && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
+	} catch {
+		return false; // vanished or unreadable meanwhile → not served
+	}
+}
 
 /**
  * Layout-agnostic resolve (v0.14.0): probe the ordered candidate paths for `name` (root → `galleries/`-flat
@@ -25,11 +42,14 @@ import { mimeFromExt, resolveMediaCandidates, resolveRange, weakETag } from './v
  * (never followed), and the probe moves on; if only the symlink exists, all candidates fail → the caller
  * 404s. `lstat` (not `stat`) also means a real regular file's `st` === `stat`, so the size/mtime feeding
  * resolveRange/weakETag stay byte-identical (serving-four unchanged; this is route-level resolution only).
+ *
+ * 0.19.0: an unsupported type or a hidden file (`isServable`) is null before any fs call.
  */
 export async function lstatMediaFile(
 	name: string,
 	videoDir: string = config.videoDir
 ): Promise<{ full: string; st: fs.Stats } | null> {
+	if (!isServable(name)) return null;
 	for (const full of resolveMediaCandidates(name, videoDir)) {
 		let st: fs.Stats;
 		try {
@@ -38,6 +58,7 @@ export async function lstatMediaFile(
 			continue; // this candidate doesn't exist — try the next
 		}
 		if (st.isSymbolicLink() || !st.isFile()) continue; // symlink/dir/etc — never serve; try the next
+		if (!(await insideRoot(full, videoDir))) continue; // reached through a linked folder; try the next
 		return { full, st };
 	}
 	return null;
@@ -53,9 +74,9 @@ function baseHeaders(name: string, st: fs.Stats): Record<string, string> {
 	return {
 		'accept-ranges': 'bytes',
 		'content-type': mimeFromExt(name),
-		// A name that resolves but isn't a known media ext serves as application/octet-stream;
-		// this surface is also reachable UNAUTH via /share/<token>/media, so forbid MIME-sniffing
-		// so the browser can never reinterpret those bytes as an executable content type (S1).
+		// Only known media types get here (0.19.0), but a file's bytes need not match its
+		// extension, and this surface is also reachable UNAUTH via /share/<token>/media: forbid
+		// MIME-sniffing so the browser never reinterprets them as an executable type (S1).
 		'x-content-type-options': 'nosniff',
 		'last-modified': st.mtime.toUTCString(),
 		etag: weakETag(st.size, st.mtimeMs),

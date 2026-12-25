@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/). `package.json` `version` is
 canonical and `VERSION` mirrors it; bump both in the same commit.
 
+## 0.19.0: Subfolder scanning, serving limits, revocable share links
+
+- Files added to or removed from `videos/`, `galleries/` or `galleries/<id>/` now show up
+  without a restart. Before, only changes in the top folder triggered a rescan.
+- A file name such as `constructor_01.jpg` no longer breaks the scan, and a failed scan can
+  no longer stop the server.
+- Only supported media types are served and shared. Hidden files return a 404 while
+  `IGNORE_HIDDEN` is on, and share links made earlier for other files stop working.
+- Files reached through a linked folder that leads out of the media folder return a 404.
+- Clips in `videos/` get posters, in the feed and on share links.
+- The feed order stays stable when a clip is added, removed or hidden while you scroll, so
+  no other clip repeats or goes missing. `/api/feed` accepts `after=<name>` to continue after
+  an item. The order for a given `seed` differs from earlier versions.
+- `GET /api/share` lists share links and `DELETE /api/share/<name>` revokes one. The install
+  guide explains which path a proxy must exempt for public links.
+- Updated SvelteKit to 2.70.4 and Node to 24.24.0, both security releases. CI runs the checks
+  on the same Node image that ships.
+
 ## 0.18.4: Stop losing saved favorites, hidden items and share links
 
 - A damaged or unreadable `starred.json`, `hidden.json` or `share.json` is no longer treated

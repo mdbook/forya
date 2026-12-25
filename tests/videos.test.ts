@@ -1,6 +1,6 @@
 // Scan filters (extensions + hidden/.partial), mime mapping, mtime-desc order,
 // path-traversal rejection, and deterministic seeded shuffle (SPEC §3).
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import {
 	clearScanCache,
 	getFeed,
 	isVideoFile,
+	itemsAfter,
 	mimeFromExt,
 	resolveMediaCandidates,
 	safeMediaPath,
@@ -400,6 +401,30 @@ describe('scanVideos caching (0.3.2: dir-mtime invalidation + single-flight)', (
 		expect(second.map((i) => i.name).sort()).toEqual(['a.mp4', 'b.mp4']);
 	});
 
+	it.each([
+		['videos', 'videos/new.mp4', 'new.mp4'],
+		['galleries', 'galleries/5_01.jpg', '5'],
+		['galleries/7', 'galleries/7/02.jpg', '7']
+	])('re-scans when only %s/ changes (0.19.0)', async (sub, file, itemName) => {
+		await writeIn('videos/old.mp4');
+		await writeIn('galleries/7/01.jpg');
+		// Settle every dir on one fixed time, so only the bump below can count as a change.
+		const settled = new Date(Date.now() - 60_000);
+		for (const d of ['', 'videos', 'galleries', 'galleries/7'])
+			await fsp.utimes(path.join(dir, d), settled, settled);
+		const first = await scanVideos(dir, true);
+		expect(await scanVideos(dir, true)).toBe(first); // unchanged subfolders reuse the cache
+
+		await writeIn(file);
+		const bump = new Date(Date.now() + 10_000);
+		await fsp.utimes(path.join(dir, sub), bump, bump);
+		const second = await scanVideos(dir, true);
+		expect(second).not.toBe(first);
+		const item = second.find((i) => i.name === itemName);
+		expect(item).toBeDefined();
+		if (sub === 'galleries/7') expect(item!.media).toHaveLength(2);
+	});
+
 	it('single-flights concurrent scans into one shared result', async () => {
 		await write('a.mp4');
 		const [a, b] = await Promise.all([scanVideos(dir, true), scanVideos(dir, true)]);
@@ -422,6 +447,46 @@ describe('scanVideos caching (0.3.2: dir-mtime invalidation + single-flight)', (
 		// re-requesting the cheap shape still yields the cheap shape (no bleed back either way)
 		const cheapAgain = await scanVideos(dir, true, true);
 		expect(cheapAgain[0].size).toBeUndefined();
+	});
+});
+
+describe('no file name can stop the server (0.19.0)', () => {
+	it.each(['constructor', 'toString', 'valueOf', 'hasOwnProperty'])(
+		'ids that are Object.prototype members scan like any other: %s',
+		async (id) => {
+			await write(`${id}_01.jpg`);
+			await writeIn(`galleries/${id}/02.jpg`);
+			await write('plain.mp4');
+			const items = await scanVideos(dir, true);
+			expect(items.map((i) => i.name).sort()).toEqual([id, 'plain.mp4'].sort());
+			expect(items.find((i) => i.name === id)!.media).toHaveLength(2);
+			expect(items.find((i) => i.name === id)!.audio).toBeUndefined();
+		}
+	);
+
+	it('a bare image named after an Object.prototype member is still a single image', async () => {
+		await write('constructor.jpg');
+		const items = await scanVideos(dir, true);
+		expect(items.map((i) => i.name)).toEqual(['constructor']);
+		expect(items[0].media).toHaveLength(1);
+	});
+
+	it('a failed scan rejects to its caller only, with no unhandled rejection', async () => {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (e: unknown) => unhandled.push(e);
+		process.on('unhandledRejection', onUnhandled);
+		// Not an fs error (those are caught): a value the walk cannot iterate, so doScan throws.
+		const spy = vi.spyOn(fsp, 'readdir').mockResolvedValue(null as never);
+		try {
+			await expect(scanVideos(dir, true)).rejects.toThrow();
+			await new Promise((r) => setTimeout(r, 20)); // unhandledRejection fires after a tick
+			expect(unhandled).toEqual([]);
+		} finally {
+			spy.mockRestore();
+			process.off('unhandledRejection', onUnhandled);
+		}
+		await write('a.mp4');
+		expect((await scanVideos(dir, true)).map((i) => i.name)).toEqual(['a.mp4']); // retries
 	});
 });
 
@@ -483,7 +548,31 @@ describe('safeMediaPath (traversal)', () => {
 });
 
 describe('seededShuffle', () => {
-	const input = Array.from({ length: 50 }, (_, i) => i);
+	const input = Array.from({ length: 50 }, (_, i) => ({ name: `clip${i}.mp4` }));
+	const names = (items: { name: string }[]) => items.map((i) => i.name);
+
+	it('adding or removing an item leaves the order of the others alone (0.19.0)', () => {
+		const before = names(seededShuffle(input, 42));
+		const without = input.filter((i) => i.name !== 'clip7.mp4');
+		const fewer = names(seededShuffle(without, 42));
+		expect(fewer).toEqual(before.filter((n) => n !== 'clip7.mp4'));
+		const more = names(seededShuffle([{ name: 'added.mp4' }, ...input], 42));
+		expect(more.filter((n) => n !== 'added.mp4')).toEqual(before);
+	});
+
+	it('does not depend on the input order (0.19.0)', () => {
+		expect(seededShuffle(input.slice().reverse(), 42)).toEqual(seededShuffle(input, 42));
+	});
+
+	it('itemsAfter continues after the cursor, present or not, shuffled or by name (0.19.0)', () => {
+		const shuffled = seededShuffle(input, 42);
+		const cursor = shuffled[9];
+		expect(itemsAfter(shuffled, cursor.name, 42)).toEqual(shuffled.slice(10));
+		const without = shuffled.filter((i) => i !== cursor);
+		expect(itemsAfter(without, cursor.name, 42)).toEqual(shuffled.slice(10));
+		const abc = [{ name: 'a' }, { name: 'b' }, { name: 'c' }];
+		expect(names(itemsAfter(abc, 'b', null))).toEqual(['c']);
+	});
 
 	it('is deterministic for a given seed', () => {
 		expect(seededShuffle(input, 42)).toEqual(seededShuffle(input, 42));
@@ -495,8 +584,8 @@ describe('seededShuffle', () => {
 
 	it('is a permutation (no loss, no dupes) and does not mutate input', () => {
 		const out = seededShuffle(input, 7);
-		expect(out.slice().sort((a, b) => a - b)).toEqual(input);
-		expect(input[0]).toBe(0); // input untouched
+		expect(names(out).sort()).toEqual(names(input).sort());
+		expect(input[0].name).toBe('clip0.mp4'); // input untouched
 	});
 });
 

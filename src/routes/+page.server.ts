@@ -18,7 +18,7 @@ const FIRST_PAGE = 24;
 // `FIRST_PAGE` items plus `seed` + `total`; the client continues the SAME order
 // by threading `seed` to /api/feed (deterministic seededShuffle). (The
 // `/api/feed` endpoint keeps its mtime-desc default + opt-in `?shuffle=1&seed=N`
-// + additive `offset`/`limit` for API consumers.)
+// + additive `after`/`offset`/`limit` for API consumers.)
 // `settings` carries the client-relevant runtime config (hide control,
 // preload-window sizes, autoplay-next default) — the client never reads env.
 export const load: PageServerLoad = async () => {
