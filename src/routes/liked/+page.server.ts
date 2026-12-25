@@ -15,8 +15,9 @@ import { readStarredOrdered } from '$lib/server/starred';
 // /api/feed (which would serve the MAIN feed, not this subset).
 export const load: PageServerLoad = async () => {
 	// readStarredOrdered = oldest→newest insertion order; reverse for newest-liked-first. [] when
-	// the feature is off → empty view (inert, mirrors the rail-heart gating).
-	const starred = config.starred ? await readStarredOrdered() : [];
+	// the feature is off → empty view (inert, mirrors the rail-heart gating). 0.18.4: an
+	// unreadable store also falls back to the empty view, so the page still loads.
+	const starred = config.starred ? await readStarredOrdered().catch(() => []) : [];
 	const { items, warming } = getFeed();
 	const hidden = hiddenSetSync();
 	const byName = new Map(items.map((it) => [it.name, it]));

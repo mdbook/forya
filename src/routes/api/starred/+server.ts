@@ -1,4 +1,4 @@
-import { json } from '@sveltejs/kit';
+import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { config } from '$lib/server/config';
 import { starredEnabled, readStarred } from '$lib/server/starred';
@@ -12,8 +12,7 @@ export const GET: RequestHandler = async () => {
 	if (!starredEnabled(config.dataDir)) {
 		return json({ enabled: false, starred: [] }, { headers: { 'cache-control': 'no-cache' } });
 	}
-	return json(
-		{ enabled: true, starred: await readStarred() },
-		{ headers: { 'cache-control': 'no-cache' } }
-	);
+	// 0.18.4: an unreadable store is a 500, not an empty list.
+	const starred = await readStarred().catch(() => error(500, 'could not read'));
+	return json({ enabled: true, starred }, { headers: { 'cache-control': 'no-cache' } });
 };

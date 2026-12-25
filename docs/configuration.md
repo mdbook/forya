@@ -34,6 +34,8 @@ data volume, feed name and host port.
 
 `DATA_DIR` turns on saved state (favorites, server-side hidden items, share links). Compose sets it to `/data`. Outside Compose it is unset, so those features are off.
 
+If `starred.json`, `hidden.json` or `share.json` in that directory is damaged or unreadable, the feed still loads but changes to that list fail with a 500 and the file is left as it is. Repair the file, or move it away to start that list empty.
+
 ## Auto scroll and galleries
 
 The **Autoplay next** control toggles auto scroll. With it off, gallery images

@@ -15,7 +15,10 @@ export const GET: RequestHandler = async (event) => {
 	const name = event.params.name;
 	if (safeMediaPath(name, config.videoDir) === null) error(404, 'not found');
 
-	const token = await mintShare(name, currentOwner(event));
+	// 0.18.4: an unreadable store or a failed save is a 500, never a link that dies on restart.
+	const token = await mintShare(name, currentOwner(event)).catch(() =>
+		error(500, 'could not save')
+	);
 	if (!token) error(404, 'not found'); // defensive: disabled between the gate and the write
 
 	// Public base if configured (liked), else the request origin (LAN fallback). The client

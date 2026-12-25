@@ -23,8 +23,9 @@
 //
 // Writes are atomic (tmp + rename) and serialized through ONE in-process queue so a
 // read-modify-write can't interleave (no lost toggle); an in-memory Set caches the
-// set after the first load. Nothing here ever throws — a failure degrades to "the
-// last-known set", same best-effort contract as starred/dataCache.
+// set after the first load. Same failure contract as starred (0.18.4): only a MISSING file
+// is empty, an unreadable or damaged one rejects reads and writes and stays untouched, and
+// a failed save rejects without advancing the in-memory set. `hiddenSetSync` never throws.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config';
@@ -72,22 +73,18 @@ export function clearHiddenCache(): void {
 	writeChain = Promise.resolve();
 }
 
-/** Pure: parse OUR stored hidden JSON → string[] of names, or [] if unusable. */
+/** Pure: parse OUR stored hidden JSON → string[] of names. Throws on a damaged doc (bad
+ *  JSON or no `hidden` array), so it is never mistaken for an empty one (0.18.4). */
 function parseHidden(json: string): string[] {
-	let data: unknown;
-	try {
-		data = JSON.parse(json);
-	} catch {
-		return [];
-	}
-	if (!data || typeof data !== 'object') return [];
-	const arr = (data as { hidden?: unknown }).hidden;
-	if (!Array.isArray(arr)) return [];
+	const arr = (JSON.parse(json) as { hidden?: unknown } | null)?.hidden;
+	if (!Array.isArray(arr)) throw new Error('damaged hidden store');
 	return arr.filter((n): n is string => typeof n === 'string');
 }
 
-/** Load the hidden set (from the in-mem cache or disk). Empty Set when disabled or
- *  missing/corrupt. Never throws; ZERO fs calls when disabled. */
+/** Load the hidden set (from the in-mem cache or disk). Empty Set when disabled or the
+ *  file is missing. THROWS on any other read error or a damaged file (0.18.4): treating
+ *  those as empty would let the next write replace the real file. A failure is not cached,
+ *  so the next call re-reads the disk. ZERO fs calls when disabled. */
 async function loadSet(dataDir: string): Promise<Set<string>> {
 	if (dataDir === '') return new Set();
 	if (cache && cache.dir === dataDir) return cache.set;
@@ -96,8 +93,9 @@ async function loadSet(dataDir: string): Promise<Set<string>> {
 	let set: Set<string>;
 	try {
 		set = new Set(parseHidden(await fsp.readFile(full, 'utf8')));
-	} catch {
-		set = new Set(); // missing/unreadable → empty (not an error)
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+		set = new Set(); // no file yet → a genuinely empty store
 	}
 	// Compare-and-set (concurrency, adversarial #4): `loadSet` is check-then-set with an
 	// `await` in the middle, and the boot `warmHidden` lane is NOT serialized with the
@@ -114,7 +112,8 @@ async function loadSet(dataDir: string): Promise<Set<string>> {
 }
 
 /** Atomically write the set to `dataDir/hidden.json` (tmp + rename). No-op when
- *  disabled; never throws; writes ONLY under `dataDir`, never the `:ro` source. */
+ *  disabled; THROWS when the save fails (0.18.4), leaving the published file as it was;
+ *  writes ONLY under `dataDir`, never the `:ro` source. */
 async function persist(dataDir: string, set: Set<string>): Promise<void> {
 	const full = hiddenPath(dataDir);
 	if (!full) return;
@@ -124,17 +123,18 @@ async function persist(dataDir: string, set: Set<string>): Promise<void> {
 		await fsp.mkdir(path.dirname(full), { recursive: true });
 		await fsp.writeFile(tmp, body);
 		await fsp.rename(tmp, full); // atomic publish
-	} catch {
+	} catch (e) {
 		try {
 			await fsp.rm(tmp, { force: true });
 		} catch {
-			/* ignore */
+			/* a leftover temp file is harmless; report the save error below instead */
 		}
+		throw e;
 	}
 }
 
-/** The hidden names (sorted), or [] when disabled. Never throws; ZERO fs when
- *  disabled; cache-read after the first load. */
+/** The hidden names (sorted), or [] when disabled. Throws when the store is unreadable;
+ *  ZERO fs when disabled; cache-read after the first load. */
 export async function readHidden(dataDir: string = config.dataDir): Promise<string[]> {
 	if (dataDir === '') return [];
 	return [...(await loadSet(dataDir))].sort();
@@ -146,7 +146,8 @@ export async function readHidden(dataDir: string = config.dataDir): Promise<stri
  * they must read the cached set with ZERO fs/await. Returns the cached set, or an
  * EMPTY set when disabled or not-yet-warmed — best-effort: a feed request that
  * races the boot-warm shows the unfiltered feed exactly once, then the cache is
- * populated (`warmHidden` makes this window vanishingly small). Never touches disk.
+ * populated (`warmHidden` makes this window vanishingly small). Never touches disk, and
+ * never throws: while the store is unreadable the feed still loads, unfiltered.
  */
 export function hiddenSetSync(dataDir: string = config.dataDir): ReadonlySet<string> {
 	if (dataDir === '') return EMPTY_SET;
@@ -155,8 +156,9 @@ export function hiddenSetSync(dataDir: string = config.dataDir): ReadonlySet<str
 }
 
 /** Populate the in-memory cache from disk once (best-effort), so the first feed
- *  request can exclude hidden items synchronously. No-op + ZERO fs when disabled;
- *  never throws. Called fire-and-forget at server boot (hooks.server.ts). */
+ *  request can exclude hidden items synchronously. No-op + ZERO fs when disabled; rejects
+ *  when the store is unreadable. Called fire-and-forget (with a `.catch`) at server boot
+ *  (hooks.server.ts). */
 export async function warmHidden(dataDir: string = config.dataDir): Promise<void> {
 	if (dataDir === '') return;
 	// Already warmed by a read or a write? Don't reload — re-reading would re-open the
@@ -172,7 +174,8 @@ export async function warmHidden(dataDir: string = config.dataDir): Promise<void
  * retried request can't double-flip). Serialized through the one write-queue so
  * concurrent toggles can't lose an update. Updates the in-mem cache synchronously
  * inside the chain so the NEXT `hiddenSetSync` feed read reflects it. Returns the
- * resulting state (`hide`); a no-op returning `false` when disabled. Never throws.
+ * resulting state (`hide`); a no-op returning `false` when disabled. Rejects when the
+ * store is unreadable or the save fails; nothing changed in that case.
  */
 export async function setHidden(
 	name: string,
@@ -181,8 +184,8 @@ export async function setHidden(
 ): Promise<boolean> {
 	if (dataDir === '') return false;
 	const run = writeChain.then(async () => {
-		// Work on a COPY of the cached set so the cache only advances to a state we
-		// actually attempted to persist (persist swallows its own errors).
+		// Work on a COPY of the cached set so the cache only advances to a state that is
+		// actually on disk (persist throws on failure, skipping the assignment below).
 		const set = new Set(await loadSet(dataDir));
 		if (hide) set.add(name);
 		else set.delete(name);
@@ -190,8 +193,8 @@ export async function setHidden(
 		cache = { dir: dataDir, set };
 		return hide;
 	});
-	// Keep the chain alive even if a run rejects (it shouldn't — persist never
-	// throws), so one failure can't wedge every later toggle.
+	// Keep the chain alive when a run rejects, so one failure can't wedge every later
+	// toggle. The caller still sees the rejection through `run`.
 	writeChain = run.catch(() => {});
 	return run;
 }

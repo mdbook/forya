@@ -1,4 +1,4 @@
-import { json } from '@sveltejs/kit';
+import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { config } from '$lib/server/config';
 import { safeMediaPath } from '$lib/server/videos';
@@ -18,7 +18,9 @@ import { hiddenEnabled, setHidden } from '$lib/server/hidden';
 async function setMark(name: string, hide: boolean): Promise<Response> {
 	if (!hiddenEnabled(config.dataDir)) return new Response(null, { status: 404 });
 	if (safeMediaPath(name, config.videoDir) === null) return new Response(null, { status: 404 });
-	return json({ name, hidden: await setHidden(name, hide) });
+	// 0.18.4: an unreadable store or a failed save is a 500, never a false success.
+	const hidden = await setHidden(name, hide).catch(() => error(500, 'could not save'));
+	return json({ name, hidden });
 }
 
 export const PUT: RequestHandler = ({ params }) => setMark(params.name, true);

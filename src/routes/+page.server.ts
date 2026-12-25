@@ -43,7 +43,8 @@ export const load: PageServerLoad = async () => {
 		// SSR-seed the starred set so the client paints filled hearts on the FIRST frame (no
 		// empty→filled flash on reload). readStarred is a cached in-mem read = latency-neutral
 		// (AC-3); [] when the feature is off so the payload stays byte-identical pre-0.9.0. 0.9.0.
-		starred: config.starred ? await readStarred() : [],
+		// 0.18.4: an unreadable store paints no hearts; it must never take the feed down.
+		starred: config.starred ? await readStarred().catch(() => []) : [],
 		// Enrich only the page we send (bounded, cache-read-only); identity when
 		// DATA_DIR is off, so the payload stays byte-identical (0.5/M2).
 		items: await enrichItems(shuffled.slice(0, FIRST_PAGE)),

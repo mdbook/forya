@@ -181,7 +181,8 @@ and the like animations do not spawn.
 ## Copy voice
 
 - Short, plain, sentence case. Lead with what happened or what to do.
-- Status: "Warming up {feed}…", "Hidden", "Autoplay next: on", "Loop: on", "Copied ID ✓".
+- Status: "Warming up {feed}…", "Hidden", "Autoplay next: on", "Loop: on", "Copied ID ✓",
+  "Hide not saved".
 - Actions are one or two words: "Undo", "Back to feed".
 - Empty states say what is missing, then the one thing that fixes it.
 - No exclamation marks, no emoji beyond the single heart and check glyphs already in use.

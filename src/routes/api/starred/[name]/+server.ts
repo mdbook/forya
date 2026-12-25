@@ -1,4 +1,4 @@
-import { json } from '@sveltejs/kit';
+import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { config } from '$lib/server/config';
 import { safeMediaPath } from '$lib/server/videos';
@@ -17,7 +17,9 @@ import { starredEnabled, setStarred } from '$lib/server/starred';
 async function setMark(name: string, star: boolean): Promise<Response> {
 	if (!starredEnabled(config.dataDir)) return new Response(null, { status: 404 });
 	if (safeMediaPath(name, config.videoDir) === null) return new Response(null, { status: 404 });
-	return json({ name, starred: await setStarred(name, star) });
+	// 0.18.4: an unreadable store or a failed save is a 500, never a false success.
+	const starred = await setStarred(name, star).catch(() => error(500, 'could not save'));
+	return json({ name, starred });
 }
 
 export const PUT: RequestHandler = ({ params }) => setMark(params.name, true);

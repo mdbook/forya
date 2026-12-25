@@ -7,7 +7,9 @@
 //
 // The store is a faithful mirror of `hidden.ts`/`starred.ts`: `share.json` under
 // `DATA_DIR` (atomic tmp+rename, serialized write-queue, in-memory cache, env-gated so
-// it's zero-fs + no-op when `DATA_DIR` is unset, never throws). Liked-only by deploy.
+// it's zero-fs + no-op when `DATA_DIR` is unset). Same failure contract too (0.18.4): only a
+// MISSING file is empty, an unreadable or damaged one refuses writes and stays untouched, and
+// a failed save rejects, so a link is never handed out unsaved. Liked-only by deploy.
 //
 // OWNERSHIP SCAFFOLD (0.8.4): every record carries an `owner` (the `__shared__` sentinel
 // today; per-user OIDC subject at 1.0 via the `currentOwner` seam). Dedup + reads are
@@ -89,18 +91,13 @@ export function clearShareCache(): void {
 }
 
 /** Pure: parse OUR stored share JSON → records, tolerating shape drift (migrate-on-read).
- *  Unknown/older `version` → best-effort: we read the `shares` array if present, dropping
- *  malformed rows. A future enveloped schema adds its branch here; v1 is the identity. */
+ *  Unknown/older `version` → best-effort: we read the `shares` array, dropping malformed
+ *  rows. A future enveloped schema adds its branch here; v1 is the identity. Throws on a
+ *  damaged doc (bad JSON or no `shares` array), so it is never mistaken for an empty one
+ *  (0.18.4). */
 function parseShares(json: string): ShareRecord[] {
-	let data: unknown;
-	try {
-		data = JSON.parse(json);
-	} catch {
-		return [];
-	}
-	if (!data || typeof data !== 'object') return [];
-	const arr = (data as { shares?: unknown }).shares;
-	if (!Array.isArray(arr)) return [];
+	const arr = (JSON.parse(json) as { shares?: unknown } | null)?.shares;
+	if (!Array.isArray(arr)) throw new Error('damaged share store');
 	const out: ShareRecord[] = [];
 	for (const r of arr) {
 		if (!r || typeof r !== 'object') continue;
@@ -126,8 +123,10 @@ function buildStore(records: ShareRecord[]): Store {
 	return { byToken, byKey };
 }
 
-/** Load the store (from the in-mem cache or disk). Empty when disabled or missing/corrupt.
- *  Never throws; ZERO fs when disabled. Compare-and-set on the cache (adversarial #4): a
+/** Load the store (from the in-mem cache or disk). Empty when disabled or the file is missing.
+ *  THROWS on any other read error or a damaged file (0.18.4): treating those as empty would
+ *  let the next write replace the real file. A failure is not cached, so the next call
+ *  re-reads the disk. ZERO fs when disabled. Compare-and-set on the cache (adversarial #4): a
  *  concurrent write may have populated a fresher store while we awaited the read — never
  *  clobber it with our stale disk snapshot. */
 async function loadStore(dataDir: string): Promise<Store> {
@@ -138,16 +137,18 @@ async function loadStore(dataDir: string): Promise<Store> {
 	let store: Store;
 	try {
 		store = buildStore(parseShares(await fsp.readFile(full, 'utf8')));
-	} catch {
-		store = { byToken: new Map(), byKey: new Map() };
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+		store = { byToken: new Map(), byKey: new Map() }; // no file yet → a genuinely empty store
 	}
 	if (cache && cache.dir === dataDir) return cache.store; // a write won the race — adopt it
 	cache = { dir: dataDir, store };
 	return store;
 }
 
-/** Atomically write the store (tmp + rename). No-op when disabled; never throws; writes
- *  ONLY under `dataDir`. Versioned envelope from day one (migrate-on-read reads it back). */
+/** Atomically write the store (tmp + rename). No-op when disabled; THROWS when the save fails
+ *  (0.18.4), leaving the published file as it was; writes ONLY under `dataDir`.
+ *  Versioned envelope from day one (migrate-on-read reads it back). */
 async function persist(dataDir: string, store: Store): Promise<void> {
 	const full = sharePath(dataDir);
 	if (!full) return;
@@ -158,16 +159,23 @@ async function persist(dataDir: string, store: Store): Promise<void> {
 		await fsp.mkdir(path.dirname(full), { recursive: true });
 		await fsp.writeFile(tmp, body);
 		await fsp.rename(tmp, full);
-	} catch {
+	} catch (e) {
 		try {
 			await fsp.rm(tmp, { force: true });
 		} catch {
-			/* ignore */
+			/* a leftover temp file is harmless; report the save error below instead */
 		}
+		throw e;
 	}
 }
 
-/** Populate the cache from disk once (best-effort) at boot. No-op + ZERO fs when disabled. */
+/** A copy to mutate, so an unsaved change never reaches the cached store (0.18.4). */
+function copyStore(store: Store): Store {
+	return { byToken: new Map(store.byToken), byKey: new Map(store.byKey) };
+}
+
+/** Populate the cache from disk once at boot. No-op + ZERO fs when disabled; rejects when the
+ *  store is unreadable. */
 export async function warmShare(dataDir: string = config.dataDir): Promise<void> {
 	if (dataDir === '') return;
 	if (cache && cache.dir === dataDir) return;
@@ -186,7 +194,7 @@ function freshToken(store: Store): string {
  * Mint (or reuse) a share token for `(name, owner)`. Idempotent per (owner,name): a repeat
  * mint returns the SAME token (durable, dedup'd link). The caller MUST `safeMediaPath`
  * `name` FIRST — this store does no validation. Returns '' when disabled. Serialized
- * through the write-queue. Never throws.
+ * through the write-queue. Rejects when the store is unreadable or the save fails.
  */
 export async function mintShare(
 	name: string,
@@ -195,7 +203,7 @@ export async function mintShare(
 ): Promise<string> {
 	if (dataDir === '') return '';
 	const run = writeChain.then(async () => {
-		const store = await loadStore(dataDir);
+		const store = copyStore(await loadStore(dataDir));
 		const key = dedupKey(owner, name);
 		const existing = store.byKey.get(key);
 		if (existing && store.byToken.has(existing)) return existing; // durable dedup
@@ -212,8 +220,8 @@ export async function mintShare(
 }
 
 /**
- * Resolve a token → its `{ name, owner }`, or `null` for ANY miss (unknown token or
- * disabled feature). Owner-agnostic by design — a token opens its clip regardless of who
+ * Resolve a token → its `{ name, owner }`, or `null` for ANY miss (unknown token, disabled
+ * feature, or an unreadable store: the unauth surface keeps its uniform 404). Owner-agnostic by design — a token opens its clip regardless of who
  * clicks the link. The caller MUST still `safeMediaPath(name)` (defense-in-depth) and the
  * byte route lstat-rejects symlinks. Never throws.
  */
@@ -222,14 +230,15 @@ export async function resolveShare(
 	dataDir: string = config.dataDir
 ): Promise<{ name: string; owner: string } | null> {
 	if (dataDir === '' || token === '') return null;
-	const store = await loadStore(dataDir);
-	const rec = store.byToken.get(token);
+	const store = await loadStore(dataDir).catch(() => null); // unreadable → a miss
+	const rec = store?.byToken.get(token);
 	return rec ? { name: rec.name, owner: rec.owner } : null;
 }
 
 /**
  * Revoke ONE share by token (delete the row → the link 404s immediately, properly). Returns
  * true if a row was removed. Serialized through the write-queue; no-op false when disabled.
+ * Rejects when the store is unreadable or the save fails (the link then still works).
  */
 export async function revokeShare(
 	token: string,
@@ -237,7 +246,7 @@ export async function revokeShare(
 ): Promise<boolean> {
 	if (dataDir === '') return false;
 	const run = writeChain.then(async () => {
-		const store = await loadStore(dataDir);
+		const store = copyStore(await loadStore(dataDir));
 		const rec = store.byToken.get(token);
 		if (!rec) return false;
 		store.byToken.delete(token);
@@ -251,7 +260,7 @@ export async function revokeShare(
 }
 
 /** The shares owned by `owner` (for a future "my shares" view). Sorted by `created`. ZERO
- *  fs when disabled; never throws. */
+ *  fs when disabled; throws when the store is unreadable. */
 export async function readShares(
 	owner: string = SHARED_OWNER,
 	dataDir: string = config.dataDir

@@ -39,6 +39,21 @@ export function saveHidden(feedName: string, hidden: ReadonlySet<string>): void 
 }
 
 /**
+ * Save a hide (or unhide) to the server-side set. Returns whether it was saved: `false` on
+ * a network failure OR an error response, which `fetch` does not reject on (0.18.4).
+ */
+export async function saveHiddenRemote(name: string, hide: boolean): Promise<boolean> {
+	try {
+		const res = await fetch(`/api/hidden/${encodeURIComponent(name)}`, {
+			method: hide ? 'PUT' : 'DELETE'
+		});
+		return res.ok;
+	} catch {
+		return false; // offline: not saved, the caller tells the user
+	}
+}
+
+/**
  * Drop hidden items from a feed list, preserving order and without mutating the
  * input. Pure (no browser API) so it's unit-testable in the node test env.
  */

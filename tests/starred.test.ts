@@ -170,10 +170,11 @@ describe('starred — enabled round-trip (explicit dataDir)', () => {
 		expect(await readStarred(dir)).toEqual(['after.mp4', 'keep.mp4', 'raced.mp4']);
 	});
 
-	it('a missing or corrupt starred.json reads back as [] (never throws)', async () => {
+	it('a missing starred.json reads back as []; a corrupt one is an error (0.18.4)', async () => {
 		expect(await readStarred(dir)).toEqual([]); // missing file
 		clearStarredCache();
 		await fsp.writeFile(path.join(dir, 'starred.json'), '{ not valid json');
-		expect(await readStarred(dir)).toEqual([]); // corrupt → empty, no throw
+		await expect(readStarred(dir)).rejects.toThrow();
+		await expect(readStarredOrdered(dir)).rejects.toThrow();
 	});
 });

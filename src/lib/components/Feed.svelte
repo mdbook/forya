@@ -47,7 +47,7 @@
 		saveVolume,
 		clampVolume
 	} from '$lib/stores/prefs';
-	import { loadHidden, saveHidden, applyHidden } from '$lib/stores/hidden';
+	import { loadHidden, saveHidden, saveHiddenRemote, applyHidden } from '$lib/stores/hidden';
 	import { pickFit, ratioForCropCap } from '$lib/fit';
 	import { HOLD_SPEED, isMediaReady, shouldRetryOnPlayable } from '$lib/playback';
 	import { volumeIsSettable } from '$lib/volume';
@@ -882,16 +882,14 @@
 
 	// 0.8.3: mirror a hide/unhide to the SERVER-SIDE set. The local `hidden` SvelteSet +
 	// localStorage is the instant UX (the feed already filters via `visible`); this
-	// fire-and-forget PUT/DELETE persists it so it's cross-device and the server EXCLUDES
-	// it from future feeds. Best-effort + silent on failure (same contract as the server
-	// store and the starred optimistic write) — we deliberately do NOT roll back the local
-	// hide on a network error (that would surprise-unhide); it just isn't persisted and
-	// reappears on a full reload. No-op when server-hide is off → the hide stays local-only.
-	function persistHidden(name: string, hide: boolean) {
+	// PUT/DELETE persists it so it's cross-device and the server EXCLUDES it from future
+	// feeds. We deliberately do NOT roll back the local hide on a failure (that would
+	// surprise-unhide); a short toast says it was not saved (0.18.4). No-op when server-hide
+	// is off → the hide stays local-only.
+	async function persistHidden(name: string, hide: boolean) {
 		if (!settings.hidden) return;
-		fetch(`/api/hidden/${encodeURIComponent(name)}`, { method: hide ? 'PUT' : 'DELETE' }).catch(
-			() => {}
-		);
+		if (await saveHiddenRemote(name, hide)) return;
+		showModeToast(hide ? 'Hide not saved' : 'Undo not saved');
 	}
 
 	// Which cards mount the (cheap) shell — a generous radius so posters preload and every

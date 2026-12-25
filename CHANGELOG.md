@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/). `package.json` `version` is
 canonical and `VERSION` mirrors it; bump both in the same commit.
 
+## 0.18.4: Stop losing saved favorites, hidden items and share links
+
+- A damaged or unreadable `starred.json`, `hidden.json` or `share.json` is no longer treated
+  as empty, so the next save can't replace it. The file stays untouched and writes return a
+  500 until it can be read again. A missing file still starts empty.
+- A failed save now returns a 500 instead of reporting success, and the in-memory copy only
+  changes once the save is on disk.
+- `GET /api/starred` and `GET /api/hidden` return a 500 when their store is unreadable. The
+  feed and favorites pages still load, without the marks they can't read.
+- The feed shows "Hide not saved" when a hide could not be saved on the server.
+
 ## 0.18.3: Collapsible viewer controls
 
 - Add a keyboard-accessible collapse chevron for the right-side viewer controls and info

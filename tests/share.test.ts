@@ -146,13 +146,14 @@ describe('share store — mint / resolve / dedup / revoke', () => {
 		expect(tok2).not.toBe(tok);
 	});
 
-	it('persists across a cache drop (reload from disk); corrupt/missing → empty, never throws', async () => {
+	it('persists across a cache drop (reload from disk); resolve on a corrupt store → null', async () => {
 		const tok = await mintShare('persist.mp4', SHARED_OWNER, dir);
 		clearShareCache();
 		expect(await resolveShare(tok, dir)).toEqual({ name: 'persist.mp4', owner: SHARED_OWNER });
 		clearShareCache();
 		await fsp.writeFile(path.join(dir, 'share.json'), '{ not valid json');
-		expect(await resolveShare(tok, dir)).toBeNull(); // corrupt → empty store, no throw
+		expect(await resolveShare(tok, dir)).toBeNull(); // uniform-404 source, no throw
+		await expect(readShares(SHARED_OWNER, dir)).rejects.toThrow(); // but not "empty" (0.18.4)
 	});
 
 	it('serialized write-queue: concurrent mints of distinct names all survive', async () => {

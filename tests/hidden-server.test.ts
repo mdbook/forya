@@ -111,11 +111,12 @@ describe('hidden (server) — enabled round-trip (explicit dataDir)', () => {
 		expect(await readHidden(dir)).toEqual(['persist.mp4']);
 	});
 
-	it('a missing or corrupt hidden.json reads back as [] (never throws)', async () => {
+	it('a missing hidden.json reads back as []; a corrupt one is an error (0.18.4)', async () => {
 		expect(await readHidden(dir)).toEqual([]); // missing file
 		clearHiddenCache();
 		await fsp.writeFile(path.join(dir, 'hidden.json'), '{ not valid json');
-		expect(await readHidden(dir)).toEqual([]); // corrupt → empty, no throw
+		await expect(readHidden(dir)).rejects.toThrow();
+		expect(hiddenSetSync(dir).size).toBe(0); // the sync feed read still never throws
 	});
 });
 
